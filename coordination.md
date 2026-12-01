@@ -254,39 +254,115 @@ threads evdev en lecture (`event0` `gpio_ir_recv`, `event1` `vc4-hdmi`,
 (sans tofu, fond sombre, barre d'onglets + bandeau d'aide), navigation au
 clavier (`LV_KEY_NEXT` → changement d'onglet, vérifié par injection).
 
+**Vérifié sur l'appareil le 2026-12-01 (test #2, session complète)** :
+- **Chaîne complète OPDS → téléchargement → bibliothèque → serveur** :
+  requête OPDS réelle depuis la carte (`library.kiwix.org` 301 →
+  `opds.library.kiwix.org`, hrefs `.zim.meta4` normalisés par `zim_url()`),
+  recherche « wikiquote » → résultats affichés, téléchargement **complet :
+  `wikiquote_fr_all_maxi_2026-11.zim` = 114 813 371 o, zéro erreur au
+  journal**, ≈1 Mo/s, RSS constant. Création automatique du répertoire de
+  bibliothèque (`default_lib_dir` + `ensure_parent`).
+- **Bibliothèque** : « Bibliothèque — 1 fichier(s) », ligne rendue, case à
+  cocher basculée au clavier (ENTER → `VALUE_CHANGED` → `Cmd::ToggleZim`).
+- **`kiwix-serve` réel** (kiwix-tools 3.7.0) : spawné avec
+  `--port=8080 --threads=2 <zim>`, **`curl` → 200 (5 053 o)** sur
+  127.0.0.1:8080 avec la home du ZIM, bouton « Serveur: ON » + IP affichée
+  (vert), **résolution DNS + streaming `reqwest` OK sur l'appareil**,
+  RAM libre 243 Mo.
+- **Surcouche mot de passe ouverte depuis « Éteindre »** (par
+  `ZK_KEYS` — un ENTER a atteint le bouton, capture `state11.png`) : le
+  panneau « Mot de passe root » s'affiche sans `ZK_DEBUG` ni erreur.
+- **Saisie `TextArea` fonctionnelle sur carte** (recherche tapée par
+  injection → résultats).
+
 **PAS vérifié sur l'appareil** : clavier **physique** du Cardputer (l'injection
 evdev vers `/dev/input/event3` n'atteint pas les lecteurs depuis SSH — les
 événements écrits dans le nœud ne sont pas redistribués ; seule l'injection
 `uinput` root ou de vraies touches fonctionneraient), alias §10.4 en conditions
-réelles, saisie dans le `TextArea` (recherche, mot de passe Wi-Fi), `kiwix-serve`
-réel, téléchargement interrompu/repris, résolution DNS `reqwest` sur l'appareil
-(§10.5), armv7. **`--demo --png` implémenté et testé hors matériel** (7 scènes
+réelles, **pause/reprise d'un téléchargement (bloqué : voir le point ouvert
+ci-dessous)**, saisie du mot de passe Wi-Fi, armv7. **`--demo --png` implémenté et testé hors matériel** (7 scènes
 + EN ; le rendu a été comparé pixel à pixel aux captures d'écran de l'appareil) —
 reste à vérifier sur la carte que le mode normal n'est pas régressé par le
-nouveau branchement des arguments. **`sudo` §10.5 + point d'accès** : 24
+nouveau branchement des arguments. **`sudo` §10.5 + point d'accès** : 25
 tests hors-ligne verts (stdin, vidage, timeout, sandbox, garde-fou `--sudo`,
 argv NM sans shell, détection `active`, séquence stoppée à la 1ʳᵉ erreur) et
-la surcouche mot de
- passe est capturée en démo, mais **le flux complet (saisie → `sudo -S` →
-`poweroff`) n'a pas été exécuté sur la carte** (appareil injoignable, mot de
- passe root inconnu de l'agent) — à tester quand la carte sera joignable :
-`ZK_TAB=3` puis navigation jusqu'à « Éteindre » avec `ZK_KEYS` doit ouvrir la
-surcouche sans `ZK_DEBUG` ni erreur au journal.
-**Point d'accès Wi-Fi** : la séquence NM et la bascule actif/inactif sont
+l'ouverture de la surcouche est **observée sur la carte**, mais **le flux
+complet (saisie → `sudo -S` → `poweroff`) n'a pas été exécuté** (mot de passe
+root inconnu de l'agent ; `sudo -n` refusé). **Point d'accès Wi-Fi** : la séquence NM et la bascule actif/inactif sont
 testées en unitaire (argv sans shell, détection `active`, arrêt à la 1ʳᵉ
 erreur) et la scène `system` montre le bouton, mais **le profil
 `zerokiwix-hotspot` n'a jamais été créé sur la carte** (NM + polkit + sudo).
 **`.deb` §10.6** : construit et inspecté hors appareil (`dpkg-deb -I/-c`,
 garde-fou `Exec` testé) mais **jamais installé ni lancé via APPLaunch** sur
-la carte — à faire au prochain test : `dpkg -i dist/Zerokiwix_*.deb`, vérifier
-l'entrée dans le lanceur, les touches **depuis APPLaunch** (il garde
-`/dev/input/event3` ouvert, §10.4) et le RSS. **Logo §10.1** : PNG contrôlés
+la carte (mot de passe root requis pour `dpkg -i`) ; **le `dist/` actuel est
+OBSOLETE** (binaire antérieur aux 4 correctifs du 2026-12-01 : rebâtir avec
+`packaging/build-deb.sh` avant toute installation). **Logo §10.1** : PNG contrôlés
 sur cet écran, pas encore vus dans le lanceur.
 
 > **Bandeau d'aide d'alias testable sans matériel** : `ZK_KEYS=9,9,9` (codes
 > LVGL séparés par des virgules) injecte des touches dans `KeyState` comme le
 > ferait la thread evdev, et `ZK_TAB=0..3` force l'onglet affiché — les deux
 > sont des variables de test §10.9, inactives en fonctionnement normal.
+
+### POINT OUVERT (2026-12-01) : trajectoire de focus sous `ZK_KEYS` — à élucider
+
+**Contexte** : le seul test restant de la chaîne est la **pause/reprise** :
+séquence prévue = 5×NEXT (onglet0 → champ recherche) → taper `vikidia` → ENTER
+(résultats : **2 entrées**, vérifié sur l'OPDS) → 12×(20,19) (attente fetch)
+→ 3×NEXT (search → ligne 0) → ENTER (lance le DL) → 5×NEXT (ligne 0 → rangée
+DL 0) → ENTER (pause) → plateau → ENTER (reprise). Le téléchargement **démarre
+bien** (fichier `.zim` apparaît et pousse ≈1 Mo/s) mais **aucun des ENTER
+finals n'a atteint la rangée Téléchargements** : le focus dévie et, à un
+essai, un ENTER a ouvert la **surcouche mot de passe via « Éteindre »**
+(capture `zk-dev-state11.png`) — donc le focus est passé par la page Système.
+
+**Faits de terrain (fiables)** :
+1. **Ordre de création du groupe** (boucle `build` + source LVGL `lv_group_add_obj`
+   = `lv_ll_ins_tail` → ordre chronologique strict) : `tab0 → [contenus
+   Bibliothèque] → tab1 → [contenus Catalogue] → tab2 → [contenus
+   Téléchargements] → tab3 → [contenus Système]`. Les boutons d'onglet sont
+   **dans le groupe** (les `FOCUSED` → `post(set_tab)` le supposent).
+2. **Objets masqués ignorés** par la traversée (`focus_next_core` saute
+   `LV_OBJ_FLAG_HIDDEN`, source vérifiée) : lignes biblio vides, lignes
+   catalogue vides, rangées DL vides, réseaux Wi-Fi vides → **l'ordre
+   effectif change en fonction de l'état** (1 fichier en biblio = 1 ligne
+   visible !).
+3. Focus au démarrage = **premier objet du groupe** ; cadence d'injection =
+   21 iters/touche (10 appui + 10 relâchement), début à iter 0 alors que le
+   fetch catalogue arrive à ≈1-2 s ; `diag_nav` n'échantillonne que tous les
+   **100 iters** (≈2 s) → trajectoire sous-échantillonnée (les logs `uniq`
+   montrent des sauts entre échantillons, pas forcément des sauts réels du
+   focus).
+4. `chemin` = indices `lv_obj_get_index` de l'objet vers le parent racine.
+   Observés : `[1,0,0,-1]` au repos (1 fichier en biblio), `[0,0,0,1,1,0,-1]`
+   (actif=1, ≈ ligne de résultats), `[3,1,1,1,0,-1]` (actif=1, index 3 dans
+   un conteneur à colonnes = potentiellement « Suivant »), `[4,0,1,1,0,-1]`
+   (actif=1), `[2,2,-1]` puis `[0,3,3,1,0,-1]` (actif=3 = page Système).
+   **Le mappage chemin → widget n'est pas établi avec certitude** (l'arbre
+   réel tabview/cont/pages diffère de l'hypothèse à un niveau près) : ajouter
+   un diagnostic `ZK_DEBUG` (classe + index du focus, ou rôle du widget) est
+   probablement plus rapide que la déduction.
+5. **Hypothèses à tester** : (a) le ENTER du `TextArea` (READY → `on_search`)
+   est-il consommé différemment d'un ENTER bouton ; (b) `on_text_cancel` /
+   `focus_next` postés déplacent-ils le focus à un moment inattendu ;
+   (c) l'arrivée des résultats (`set_hidden(false)` sur les lignes) modifie-t-
+   elle la traversée en cours ; (d) le scroll `scroll_on_focus` du TabView
+   (onglet 0 → 1) fausse-t-il l'interprétation `actif`/`chemin` au moment de
+   l'échantillonnage ; (e) sur course, deux ENTER peuvent-ils atterrir sur
+   des widgets différents selon l'arrivée du fetch (décalage du début
+   d'injection vers iter ≥ 200 envisagé dans `src/main.rs`).
+6. **Bug de concurrence corrigé au passage** : double ENTER sur une ligne du
+   catalogue lançait **deux tâches écrivant le même fichier** (deux `File`
+   en append → contenu entrelacé, ZIM corrompu) — garde ajouté dans
+   `start_download` (« Déjà en cours »), déployé.
+
+**État machine au moment de l'annotation** : binaire corrigé déployé en
+`/tmp/zerokiwix` ; app **lancée** (surcouche mot de passe potentiellement
+ouverte, à `pkill` avant tout scp — ETXTBSY sinon) ; `gh0st.service` **toujours
+arrêté** (le relancer en fin de session) ; fichiers de test : seul
+`wikiquote_fr_all_maxi_2026-11.zim` (complet, conservé pour tester le serveur),
+les partiels `wikipedia_*` ont été supprimés ; `dist/*.deb` obsolète ;
+**25 tests verts**, builds dev + aarch64 sans warning ; rien commité (§11).
 
 ## 6. Conventions de code
 
@@ -329,6 +405,8 @@ sur cet écran, pas encore vus dans le lanceur.
 | Écran de verrouillage pendant les tests | `gh0st.service` (systemd --user) verrouille au bout d'un moment et recouvre le framebuffer : les captures semblent « corrompues ». `systemctl --user stop gh0st.service` **pendant** le test, puis `start` à la fin |
 | **Lignes grises horizontales (2 px, RGB (90,93,99)) sous les boutons, prises pour la barre de progression** | **Ombre de bouton du thème clair** : `LV_THEME_DEFAULT_DARK 0` → `styles.btn` pose `shadow_color=GREY #9E9E9E` `shadow_opa=50 %` `ofs_y=3` (gris @50 % sur surface à travers RGB565 = (90,93,99) exactement). **Fix** : `theme::button()` → `set_style_shadow_opa(0)`. Ne jamais re-chercher un scrollbar ni la barre là-dessus |
 | Barre `lv_bar` invisible dans une rangée flex colonne | Le thème clair hérite d'un `pad_row` (intervalle entre enfants) de 8 px : bouton 22 + 8 + barre 5 = 35 > 27 px de contenu → la barre est poussée **hors de la rangée** (clippée). Fix : `set_style_pad_row(0)` sur la rangée. Repérer avec `lv_obj_get_child` + `lv_obj_get_coords` (offset du scroll TabView : x ≈ +640 = 2 onglets × 320) |
+| « Serveur: OFF » alors que le ZIM est bon, aucun message au journal | **`kiwix-serve` 3.7.0 a retiré `--nolocalpages`** (inconnu → exit 2 immédiat, notre stderr est dédié → process fantôme). Ne jamais ré-ajouter l'option ; en cas de doute : `kiwix-serve --help` sur la carte. Les plantages répétés remontent maintenant au journal (5 tentatives) |
+| Téléchargement qui « plante » toute la bibliothèque / fichier `.zim` corrompu | `/var/lib` est à root : l'app tourne comme utilisateur normal → répertoire système **jamais créable**. Chemin = `default_lib_dir()` (`~/.local/share/zerokiwix`, `ZK_LIB` le remplace) + `ensure_parent()` avant écriture. Jamais deux tâches sur le même fichier : garde « Déjà en cours » dans `start_download` |
 
 ## 8. Commandes utiles
 
@@ -387,6 +465,8 @@ ssh <hote> 'cat /tmp/zk.log'
 | 2026-11-30 | LLM principal | **Paquet `.deb` APPLaunch §10.6** : `packaging/build-deb.sh` (modèle zeromount) → `dist/Zerokiwix_0.1.0_rev1_arm64.deb` **1,17 Mo** (`dist/` ignoré par git) : `/usr/bin/zerokiwix`, `.desktop` `Exec=/usr/bin/zerokiwix --sudo sudo` + **garde-fou `grep` testé** (bloque sans le mot `sudo`), icône §10.1 dans `share/images/`, `README.md`+`copyright` dans `share/doc/zerokiwix/`, version lue dans `Cargo.toml`, `Depends: fonts-noto-cjk, kiwix-tools, curl, network-manager, sudo`. **`README.md` réécrit** (décrivait l'étape 1). **JA/ZH arbitrés non requis** (§10.3 : minimum FR+EN, Noto CJK couvre les titres). `LICENSE` (MIT) reste à ajouter par le propriétaire → le build prévient en stderr et écrit un `copyright` placeholder |
 | 2026-11-30 | LLM principal | **Correctifs visuels (a–d) vérifiés au pixel** : (a) `theme::page()` pose `text_color TEXT` (le thème clair hérité grisait le texte des pages) ; (b) `style_action_row` renommée **`style_container`** — un `lv_obj` nu doit effacer la « carte » blanche du thème, quel que soit son rôle ; (c) **page Catalogue en 2 colonnes** (titre + taille à gauche, auteur/langue à droite — une seule ligne par entrée au lieu de 2) ; (d) `i18n::page_info` raccourci en `Page {page} — {count}`. Au passage : **onglet actif lisible** (`set_style_text_color(btn, TEXT, checked)` dans `style_tabview` — le thème clair ne distingue pas l'onglet courant), **libellé de bouton à largeur fixe** (`set_width(pct(100))` + centrage du texte APRÈS récupération du handle : un libellé plus long gardait sa largeur contenu et débordait), **rangées DL à largeur pleine** (`rm.set_width(pct(100))`), tofu **`⏸` → `‖`** dans `dl_paused` (glyphes absents de Noto CJK : `⏸ ▮ ❚ ✔ ☑ ▸ ⏵` — OK : `‖ ▶ ✓ ■ □ × ● ○ ⚠ ◀`), page Téléchargements resserrée (`pad_row 1`, rangée `pad_hor 2/pad_ver 1`, bouton `set_height(22)` + `pad_ver 0` après `button_label`). Captures régénérées, mesures pixel conformes |
 | 2026-12-01 | LLM principal | **« Barre grise » de la page Téléchargements = ombre de bouton (diagnostic clos, au pixel)**. Symptôme : 2 lignes grises (90,93,99) à y56/57, y88/89, y120/121. **Cause racine** : LVGL est lié avec `LV_THEME_DEFAULT_DARK 0` → **thème clair** → `styles.btn` (LVGL `lv_theme_default.c`) pose `shadow_color=GREY #9E9E9E`, `shadow_width=DPX(3)`, `shadow_opa=LV_OPA_50`, `shadow_offset_y=DPX(3)` ; gris @50 % sur surface à travers RGB565 = exactement (90,93,99). La barre de progression n'y était pour rien. **Fix** : `theme::button()` pose `set_style_shadow_opa(0)` ; `theme::bar()` neuf (piste BG, indicateur accent §10.2, radius 2, sans ombre) appliqué aux `lv_bar`. **Second défaut trouvé au passage** : le `pad_row` (intervalle flex colonne) hérité du thème = 8 px poussait la barre hors de la rangée (22+8+5 = 35 > 27 contenu) → `rm.set_style_pad_row(0)` ; la barre se place alors à y56-60 (5 px) sous le bouton y34-55. Vérifié au pixel sur les 14 captures : **0 pixel d'ombre** (restes résiduels = antialiasing de texte, 1-9 px dispersés), barres 42 %/17 %/100 % conformes, 24 tests verts, builds dev + aarch64 sans warning. Tout le debug (barres masquées, styles rouge/vert, `zlog` `bar_value`/`render`, `diag_dl` + hit-test) **retiré** ; `diag_system()` reste sous `ZK_DEBUG` |
+| 2026-12-01 | LLM principal | **Test appareil #2 — chaîne complète OPDS → DL → bibliothèque → kiwix-serve VÉRIFIÉE sur carte ; 4 correctifs ; un point ouvert (§5)**. **Correctifs** : (1) `LIB_DIR` `/var/lib/zerokiwix` → **`~/.local/share/zerokiwix`** (`default_lib_dir()`, repli `/tmp/zerokiwix-lib`) + `create_dir_all` au démarrage + `ensure_parent()` dans `Download::run` + test dédié — `/var/lib` est à root : sur installation fraîche **tous les téléchargements échouaient** (modèle : `zeromount` garde aussi ses données sous le home) ; (2) **`kiwix-serve` 3.7.0 a retiré `--nolocalpages`** → exit 2 instantané, stderr dédié → « serveur fantôme » (aucun process, aucun message) : option supprimée de `KiwixServer::start` ; (3) après 5 relances ratées, ligne au journal « Serveur : kiwix-serve a planté (5 tentatives) » (l'état fantôme était invisible dans l'app) ; (4) **garde anti double-téléchargement** dans `start_download` (double ENTER sur une ligne = deux `File` append sur le même chemin → ZIM corrompu) — trouvé en observant un `.zim` pousser anormalement vite. **Vérifié sur carte** (captures `zk-dev-*.png`) : recherche OPDS réelle (301 → `opds.library.kiwix.org`, `.zim.meta4` gérés), téléchargement complet **114 813 371 o zéro erreur**, bibliothèque + case à cocher au clavier, `curl 200` (5 053 o) sur `127.0.0.1:8080` avec le ZIM servi, « Serveur: ON » + IP, RAM 243 Mo, surcouche mot de passe ouverte depuis « Éteindre », 25 tests verts. **Point ouvert documenté dans §5** : la séquence pause/reprise n'a pas abouti (focus dévié — un ENTER a ouvert la surcouche via « Éteindre ») ; ordre de groupe, cadence d'injection (21 iters/touche), échantillonnage `diag_nav` (tous 100 iters) et `chemin` observés y sont consignés avec les hypothèses pour le LLM partenaire. `dist/*.deb` **obsolète** (rebâtir avant installation) |
+| 2026-12-01 | Claude (session `zerostack`) | **Revue d'interface vs charte famille (lecture seule)** : palette, clavier, polices, FR/EN conformes ; écarts E1-E6 (barre de titre, structure en onglets, bandeau d'aide, composants, sélection, densité) consignés au **§13**, lien avec le point ouvert du focus (§5). **§11 corrigé** : commit initial `554b089` poussé, dépôt GitHub public créé. Aucun code modifié |
 
 ## 10. Intégration à la famille ZeroStack (OBLIGATOIRE)
 
@@ -552,12 +632,16 @@ Le dossier est maintenant un dépôt Git (branche `main`). **Ne relance pas `git
 
 - Auteur déjà configuré dans le dépôt : `sukoshi1507 <17269210+sukoshi1507@users.noreply.github.com>`.
   Pas de nom ni d'e-mail personnels dans les commits.
-- Les fichiers de l'index sont prêts (`git status`) mais **rien n'est commité** : **ne commite et ne pousse pas** tant que le
-  propriétaire ne l'a pas demandé. Tu peux utiliser `git status` / `git diff` pour voir ce que tu as changé.
+- **Mis à jour le 2026-12-01 (par Claude, session `zerostack`, à la demande du propriétaire)** : le **commit initial existe**
+  (`554b089`, « Initial commit: Zerokiwix 0.1.0 ») et il est **poussé** sur `origin/main`. Ne pas réécrire cet historique.
+  Pour la suite : **ne commite et ne pousse pas** tant que le propriétaire ne l'a pas demandé. Tu peux utiliser `git status` /
+  `git diff` pour voir ce que tu as changé (tout ce qui est modifié après `554b089` apparaît comme modification non commitée).
 - **Ne jamais ajouter** : `target/`, `dist/`, `*.deb`, `.mimocode/` (déjà ignorés), les photos de `../cardputer-reference`,
   l'adresse IP de l'appareil de test, des mots de passe, des captures d'écran d'un autre projet.
 - Il manque encore un fichier `LICENSE` (MIT, comme `Cargo.toml` le déclare) : à ajouter par le propriétaire ou sur son accord.
-- Pas de dépôt GitHub créé pour l'instant.
+- Dépôt GitHub créé le 2026-12-01 : `https://github.com/sukoshi1507/zerokiwix` (**public**, comme les autres projets).
+  **Toujours valable : jamais de `czdev publish`, de tag ni de release** avant la fin du projet (voir §5, étape 5 : `app-builder.json`
+  et le Store « uniquement en fin de projet »). `app-builder.json` et `CHANGELOG.md` n'existent pas encore.
 
 ## 12. Diagnostic externe du « 100 % CPU sans redessiner » (2026-11-30, par Claude, session `zeromount`)
 
@@ -613,3 +697,34 @@ et note-le dans le journal.
 - Les deux défauts notés avant (accents en carrés, fond blanc) sont déjà décrits au §7 avec leur correctif (`A:` devant les
   chemins de police, styles posés après `theme::apply`) : **à revérifier sur l'appareil** une fois ce blocage levé, parce que
   le test précédent ne les a jamais vraiment exercés (l'écran ne se redessinait pas).
+
+## 13. Écarts d'interface avec la famille ZeroStack (revue du 2026-12-01, par Claude, session `zerostack`)
+
+> Revue **lecture seule** demandée par le propriétaire : les 5 scènes de démo (`--demo library|catalog|downloads|system|help
+> --lang fr --png`) ont été comparées à la charte du §10 et à une capture de `zeromount` (`--png`). **Aucun code modifié.**
+> Ce qui est **conforme** : palette §10.2 (texte, accent, avertissement, succès, erreur identiques ; couleur primaire rose =
+> celle du logo), alias clavier Z/C/F/X/`;`/`.`/`H` inactifs dans un champ de saisie (§10.4), Noto Sans CJK du système
+> (Regular seulement : pas de dépendance à `Medium`, qui n'existe pas sur Gh0st OS), FR/EN dans `i18n.rs`, logo et `.deb`
+> APPLaunch. **Écarts constatés** (le choix de LVGL reste intouchable, §10 : c'est la *structure* et le *style* qui divergent) :
+
+| # | Écart | Famille (`zeromount`, `zerotag`…) | Zerokiwix aujourd'hui |
+|---|---|---|---|
+| E1 | Barre de titre | nom de l'app à gauche, info à droite (ex. espace libre) | absente : les 4 onglets occupent le haut |
+| E2 | Structure | **un écran = un but** : menu à lignes, Entrée ouvre, Échap revient | **TabView à 4 onglets** (Bibliothèque / Catalogue / Téléch. / Système) ; libellés tronqués (« Bibliothè… », « Téléch. ») |
+| E3 | Bandeau d'aide | **pastilles de touches encadrées**, déplacement en premier (`F/X move  Enter select  H help  Esc exit`) | texte simple `[Enter] valider [Esc] retour [H] aide`, bordure rose, **sans** les touches de déplacement |
+| E4 | Composants | rendu « Famicom » : peu d'arrondis, marqueur triangulaire de sélection, lignes avec valeur à droite | cases à cocher blanches, boutons à contour bleu arrondi : aspect LVGL standard (thème clair hérité, cf. §7 et le journal du 2026-12-01) |
+| E5 | Sélection | ligne sélectionnée nettement visible (fond `SELECTED_ROW` + marqueur) | pas de marqueur net sur les listes Bibliothèque / Téléchargements |
+| E6 | Densité | texte court, peu d'éléments | page Catalogue chargée (recherche, langue, Précédent/Suivant, liste coupée en bas) |
+
+**Lien avec le POINT OUVERT du §5 (focus sous `ZK_KEYS`)** : l'ordre de traversée du groupe de focus dépend de l'état (boutons
+d'onglet *dans* le groupe, objets masqués sautés, lignes vides invisibles). Ce n'est donc pas qu'un défaut de l'outil de test :
+**au clavier réel, la navigation peut atterrir sur « Éteindre »** (observé : un Entrée a ouvert la surcouche mot de passe).
+C'est une conséquence directe de E2. Pistes (à arbitrer par le propriétaire, **ne pas les appliquer sans son accord**) :
+
+1. **Harmonisation légère** (E3, E4, E5, onglets raccourcis) sans changer la structure ;
+2. **Refonte de la structure** (E1, E2, E6) : un menu principal + écrans à un seul but, groupe de focus réduit à l'écran courant
+   (ce qui règle aussi le point ouvert), pastilles d'aide comme dans `zeromount` (`widgets.rs`).
+
+> **Décision du propriétaire : en attente.** Tant qu'elle n'est pas prise, ne pas lancer de refonte. Corriger en revanche, si tu
+> en as l'occasion, ce qui est sans risque : un groupe de focus **sans** les boutons d'onglet hors de l'onglet affiché, et une
+> vérification du `dist/*.deb` obsolète (le rebâtir avant toute installation, §5).
