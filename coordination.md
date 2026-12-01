@@ -467,6 +467,7 @@ ssh <hote> 'cat /tmp/zk.log'
 | 2026-12-01 | LLM principal | **« Barre grise » de la page Téléchargements = ombre de bouton (diagnostic clos, au pixel)**. Symptôme : 2 lignes grises (90,93,99) à y56/57, y88/89, y120/121. **Cause racine** : LVGL est lié avec `LV_THEME_DEFAULT_DARK 0` → **thème clair** → `styles.btn` (LVGL `lv_theme_default.c`) pose `shadow_color=GREY #9E9E9E`, `shadow_width=DPX(3)`, `shadow_opa=LV_OPA_50`, `shadow_offset_y=DPX(3)` ; gris @50 % sur surface à travers RGB565 = exactement (90,93,99). La barre de progression n'y était pour rien. **Fix** : `theme::button()` pose `set_style_shadow_opa(0)` ; `theme::bar()` neuf (piste BG, indicateur accent §10.2, radius 2, sans ombre) appliqué aux `lv_bar`. **Second défaut trouvé au passage** : le `pad_row` (intervalle flex colonne) hérité du thème = 8 px poussait la barre hors de la rangée (22+8+5 = 35 > 27 contenu) → `rm.set_style_pad_row(0)` ; la barre se place alors à y56-60 (5 px) sous le bouton y34-55. Vérifié au pixel sur les 14 captures : **0 pixel d'ombre** (restes résiduels = antialiasing de texte, 1-9 px dispersés), barres 42 %/17 %/100 % conformes, 24 tests verts, builds dev + aarch64 sans warning. Tout le debug (barres masquées, styles rouge/vert, `zlog` `bar_value`/`render`, `diag_dl` + hit-test) **retiré** ; `diag_system()` reste sous `ZK_DEBUG` |
 | 2026-12-01 | LLM principal | **Test appareil #2 — chaîne complète OPDS → DL → bibliothèque → kiwix-serve VÉRIFIÉE sur carte ; 4 correctifs ; un point ouvert (§5)**. **Correctifs** : (1) `LIB_DIR` `/var/lib/zerokiwix` → **`~/.local/share/zerokiwix`** (`default_lib_dir()`, repli `/tmp/zerokiwix-lib`) + `create_dir_all` au démarrage + `ensure_parent()` dans `Download::run` + test dédié — `/var/lib` est à root : sur installation fraîche **tous les téléchargements échouaient** (modèle : `zeromount` garde aussi ses données sous le home) ; (2) **`kiwix-serve` 3.7.0 a retiré `--nolocalpages`** → exit 2 instantané, stderr dédié → « serveur fantôme » (aucun process, aucun message) : option supprimée de `KiwixServer::start` ; (3) après 5 relances ratées, ligne au journal « Serveur : kiwix-serve a planté (5 tentatives) » (l'état fantôme était invisible dans l'app) ; (4) **garde anti double-téléchargement** dans `start_download` (double ENTER sur une ligne = deux `File` append sur le même chemin → ZIM corrompu) — trouvé en observant un `.zim` pousser anormalement vite. **Vérifié sur carte** (captures `zk-dev-*.png`) : recherche OPDS réelle (301 → `opds.library.kiwix.org`, `.zim.meta4` gérés), téléchargement complet **114 813 371 o zéro erreur**, bibliothèque + case à cocher au clavier, `curl 200` (5 053 o) sur `127.0.0.1:8080` avec le ZIM servi, « Serveur: ON » + IP, RAM 243 Mo, surcouche mot de passe ouverte depuis « Éteindre », 25 tests verts. **Point ouvert documenté dans §5** : la séquence pause/reprise n'a pas abouti (focus dévié — un ENTER a ouvert la surcouche via « Éteindre ») ; ordre de groupe, cadence d'injection (21 iters/touche), échantillonnage `diag_nav` (tous 100 iters) et `chemin` observés y sont consignés avec les hypothèses pour le LLM partenaire. `dist/*.deb` **obsolète** (rebâtir avant installation) |
 | 2026-12-01 | Claude (session `zerostack`) | **Revue d'interface vs charte famille (lecture seule)** : palette, clavier, polices, FR/EN conformes ; écarts E1-E6 (barre de titre, structure en onglets, bandeau d'aide, composants, sélection, densité) consignés au **§13**, lien avec le point ouvert du focus (§5). **§11 corrigé** : commit initial `554b089` poussé, dépôt GitHub public créé. Aucun code modifié |
+| 2026-12-01 | Claude (session `zerostack`) | **Décision du propriétaire : refonte de la structure** (menu + écrans à un seul but, barre de titre, pastilles d'aide, groupe de focus limité à l'écran, plus d'onglets). Cahier des charges et critères d'acceptation au **§13.1**. Aucun code modifié |
 
 ## 10. Intégration à la famille ZeroStack (OBLIGATOIRE)
 
@@ -725,6 +726,58 @@ C'est une conséquence directe de E2. Pistes (à arbitrer par le propriétaire, 
 2. **Refonte de la structure** (E1, E2, E6) : un menu principal + écrans à un seul but, groupe de focus réduit à l'écran courant
    (ce qui règle aussi le point ouvert), pastilles d'aide comme dans `zeromount` (`widgets.rs`).
 
-> **Décision du propriétaire : en attente.** Tant qu'elle n'est pas prise, ne pas lancer de refonte. Corriger en revanche, si tu
-> en as l'occasion, ce qui est sans risque : un groupe de focus **sans** les boutons d'onglet hors de l'onglet affiché, et une
-> vérification du `dist/*.deb` obsolète (le rebâtir avant toute installation, §5).
+> **DÉCISION DU PROPRIÉTAIRE (2026-12-01) : refonte de la structure, pour correspondre aux frères.** LVGL reste (§10) ; l'écran,
+> la navigation et le style doivent devenir ceux de `zeromount`. **Cette refonte remplace les pistes 1 et 2 ci-dessus.**
+> Elle est à faire par le LLM partenaire (qui seul peut tester sur l'appareil) ; Claude (session `zerostack`) relit les captures
+> à la demande. **Ne pas commiter sans l'accord du propriétaire (§11).**
+
+### 13.1 Cahier des charges de la refonte
+
+**Modèle à lire d'abord** (lecture seule, ne pas copier de `zerocart`, GPL) : `../zeromount/crates/zeromount-ui/src/style.rs`
+(palette et constantes), `widgets.rs` (`frame`, `bar` = barre de titre, `footer` = pastilles de touches, lignes de liste,
+`progress`), et `../zeromount/crates/zeromount-app/src/app.rs` (enum `Screen` : `Home`, `Images`, `Categories`, `CatalogList`,
+`CatalogDetail`, `Downloads`, `Settings`, `Status`, `Demo`, `Message`, `Help`) pour le flux Entrée / Échap.
+
+**Structure cible** (un écran = un but, plus aucun `TabView`) :
+
+| Écran | Contenu | Remplace |
+|---|---|---|
+| **Accueil** | barre de titre `ZeroKiwix` + info à droite (ex. `Serveur : ON` ou espace libre) ; menu : *Ma bibliothèque (n)*, *Télécharger*, *Téléchargements*, *Serveur*, *Système*, *Aide* | l'onglet courant au démarrage |
+| **Bibliothèque** | liste des ZIM, **taille à droite** ; Entrée = activer/désactiver pour le serveur (ex-case à cocher) | onglet Bibliothèque |
+| **Télécharger** | catégories/langue → liste de résultats → détail ; la **recherche = écran de saisie dédié** (un seul champ) | onglet Catalogue (trop dense, E6) |
+| **Téléchargements** | une ligne par téléchargement : nom, %, état ; Entrée = pause/reprise | onglet Téléch. |
+| **Serveur** | état ON/OFF, IP:port, bascule | boutons de l'onglet Système |
+| **Système** | réseaux Wi-Fi, point d'accès ; **« Éteindre » en dernière ligne, jamais sur l'Accueil**, avec la confirmation + surcouche mot de passe déjà en place | onglet Système |
+| **Aide** (`H`) | comme aujourd'hui | surcouche d'aide |
+
+**Règles d'interface** (chaque point est vérifiable sur les captures `--demo`) :
+1. **Barre de titre** en haut (nom à gauche, info à droite, couleur selon l'état), 18 px, comme `widgets.rs::bar`.
+2. **Bandeau d'aide en bas = pastilles de touches encadrées**, déplacement en premier : `F/X déplacer  Entrée choisir  H aide  Échap
+   retour` (FR) / `F/X move  Enter select  H help  Esc back` (EN). Plus de texte simple entre crochets.
+3. **Ligne sélectionnée** = fond `SELECTED_ROW` (`#16253d`) + **marqueur triangulaire** couleur accent ; valeur à droite en `DIM`.
+4. **Palette et constantes de `zeromount`** dans `theme.rs` : `BACKGROUND #0e1116`, `SURFACE #161b24`, `BAR #0a0d12`, `BORDER #38445a`,
+   `DIM #9aa5b8`, `SELECTED_ROW #16253d`, `INSET 4`, `BAR_H 18`, `FOOT_H 18`, `ROW_H 18` (remplacent `BG`/`SURFACE`/`MUTED` actuels,
+   écart léger de valeurs). Le rose `#ff5fa2` reste la couleur primaire (titres, marqueur) ; texte/accent/warn/ok/err inchangés.
+5. **Composants « Famicom »** : plus de cases à cocher blanches ni de boutons à contour bleu arrondi ; ni ombres ni arrondis marqués
+   (le thème LVGL clair hérité en pose : tout effacer dans `theme.rs`, cf. §7).
+6. **Navigation** : Z/C/F/X, `;` `.`, Entrée, Échap, `H` comme aujourd'hui (§10.4). Échap = écran précédent, **Accueil = quitte**.
+7. **Groupe de focus limité à l'écran courant** (règle clé, règle aussi le POINT OUVERT du §5) : à chaque changement d'écran,
+   `lv_group_remove_all_objs` puis ajouter **seulement** les objets interactifs de l'écran affiché ; aucun objet d'un autre écran ni
+   aucun bouton d'onglet dans le groupe. Une ligne vide n'existe pas (ne pas la créer masquée).
+8. Les écrans longs (listes) défilent ; aucun contenu coupé par le bandeau (mesurer au pixel comme au §9).
+
+**Ce qui ne change pas** : backend (OPDS, téléchargement + reprise, `kiwix-serve`, système), `sudo.rs`, `i18n.rs` (FR/EN ; ajouter les
+nouvelles chaînes, jamais de texte en dur), polices, logo, `.deb`. Le mode `--demo` est **adapté** aux nouveaux écrans (scènes :
+`home`, `library`, `catalog`, `detail`, `downloads`, `server`, `system`, `help`, `confirm`, `password`) × FR/EN.
+
+**Critères d'acceptation** (tous à noter dans le journal avec la mesure) :
+1. Aucun `TabView`/onglet dans `src/ui/` ; la navigation est celle de l'enum d'écrans.
+2. Captures `--demo` FR/EN **comparables à une capture de `zeromount`** : barre de titre, liste, pastilles, marqueur de sélection.
+3. Un test (ou un diagnostic `ZK_DEBUG`) **prouve** que le groupe de focus ne contient que les objets de l'écran courant ; la séquence
+   pause/reprise du §5 passe sous `ZK_KEYS` sans atteindre « Éteindre ».
+4. RSS < 30 Mo mesuré sur l'appareil ; builds dev + aarch64 sans warning ; **les 25 tests actuels restent verts** (+ les nouveaux).
+5. `dist/*.deb` reconstruit après la refonte (le `dist/` actuel est obsolète).
+
+**Méthode conseillée (économe)** : refaire d'abord le squelette (barre de titre, pastilles, une liste avec marqueur, changement d'écran
++ groupe de focus), valider sur une capture, **puis** porter les écrans un par un (Accueil, Système, Bibliothèque, Téléchargements,
+Télécharger). Une capture par étape ; ne pas tout réécrire d'un coup.
