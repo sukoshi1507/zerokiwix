@@ -1,0 +1,14 @@
+[env]
+DEP_LV_CONFIG_PATH = { value = "lv_conf", relative = true }
+# Registre de handles LVGL (défaut : 32, insuffisant pour les ~90 widgets
+# de l'interface). Mémoire : quelques Ko de .bss.
+LVGL_RUST_HANDLE_SLOTS = "512"
+# File des appels différés Lvgl::post (changement d'onglet depuis un handler).
+LVGL_RUST_POST_SLOTS = "8"
+
+# Cross-compilation (Debian ARM64 / Raspberry Pi CM0)
+[target.aarch64-unknown-linux-gnu]
+linker = "aarch64-linux-gnu-gcc"
+
+[target.armv7-unknown-linux-gnueabihf]
+linker = "arm-linux-gnueabihf-gcc"

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<title>ZeroKiwix</title>
+<defs>
+ <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2029"/><stop offset="1" stop-color="#0b0d11"/></linearGradient>
+ <radialGradient id="halo" cx="50%" cy="48%" r="55%"><stop offset="0" stop-color="#ff5fa2" stop-opacity=".22"/><stop offset="1" stop-color="#ff5fa2" stop-opacity="0"/></radialGradient>
+ <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <clipPath id="t"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+</defs>
+<rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)"/>
+<g clip-path="url(#t)">
+ <rect width="512" height="512" fill="url(#halo)"/>
+ <g stroke="#ffffff" stroke-opacity=".045" stroke-width="2"><line x1="64" y1="0" x2="64" y2="512"/><line x1="0" y1="64" x2="512" y2="64"/><line x1="128" y1="0" x2="128" y2="512"/><line x1="0" y1="128" x2="512" y2="128"/><line x1="192" y1="0" x2="192" y2="512"/><line x1="0" y1="192" x2="512" y2="192"/><line x1="256" y1="0" x2="256" y2="512"/><line x1="0" y1="256" x2="512" y2="256"/><line x1="320" y1="0" x2="320" y2="512"/><line x1="0" y1="320" x2="512" y2="320"/><line x1="384" y1="0" x2="384" y2="512"/><line x1="0" y1="384" x2="512" y2="384"/><line x1="448" y1="0" x2="448" y2="512"/><line x1="0" y1="448" x2="512" y2="448"/></g>
+</g>
+<rect x="22" y="22" width="468" height="468" rx="102" fill="none" stroke="#ff5fa2" stroke-opacity=".38" stroke-width="3"/>
+<g fill="none" stroke="#ff5fa2" stroke-width="3" stroke-opacity=".7" stroke-linecap="round">
+ <path d="M52 92v-14a26 26 0 0 1 26-26h14"/><path d="M460 92v-14a26 26 0 0 0-26-26h-14"/>
+</g>
+<g filter="url(#glow)" fill="none" stroke="#ff5fa2" stroke-linecap="round" stroke-linejoin="round"><path d="M256 326c-26-18-72-28-122-24v118c50-4 96 6 122 24" stroke-width="12"/>
+<path d="M256 326c26-18 72-28 122-24v118c-50-4-96 6-122 24" stroke-width="12"/>
+<path d="M256 326v118" stroke-width="10"/>
+<g stroke-width="6" stroke-opacity=".5">
+ <path d="M176 344h44"/><path d="M176 366h52"/><path d="M176 388h38"/>
+ <path d="M292 344h44"/><path d="M292 366h52"/><path d="M292 388h38"/>
+</g>
+<rect x="223.0" y="158.0" width="66" height="116" rx="27.72" fill="none" stroke="#ff5fa2" stroke-width="13"/><line x1="241.48" y1="246.16" x2="270.52" y2="185.84" stroke="#ff5fa2" stroke-width="10.4" stroke-linecap="round"/>
+<g fill="#ff5fa2" stroke="none"><rect x="128" y="286" width="20" height="20" rx="5"/><rect x="364" y="286" width="20" height="20" rx="5"/></g></g>
+</svg>

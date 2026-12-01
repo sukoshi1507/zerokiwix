@@ -1,0 +1,149 @@
+//! État partagé et files de messages UI ↔ backend.
+//!
+//! Deux files **Mutex<Vec<_>>** font circuler les ordres et les retours :
+//!
+//! ```text
+//! handler LVGL ──push_cmd──▶ CMDQ ──drain──▶ app::run() (task tokio)
+//!                                                    │
+//! UI refresh ◀──drain──── MSGQ ◀──push_msg──────────┘
+//! ```
+//!
+//! Règle absolue : aucun appel LVGL ici ni dans `app.rs` — seul `ui::refresh`
+//! (sous le token de la session LVGL) touche aux widgets.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8};
+
+use crate::catalog::opds::CatalogItem;
+use crate::library::ZimEntry;
+
+/// Ordre émis par l'UI (callbacks LVGL) vers le backend.
+#[derive(Debug)]
+pub enum Cmd {
+    /// Rescane le répertoire des `.zim`.
+    RefreshLibrary,
+    /// Coche/décoche la case de la ligne `i` de la bibliothèque.
+    ToggleZim(u32),
+    StartServer,
+    StopServer,
+    /// Recherche catalogue (query libre, peut être vide = page d'accueil).
+    Search(String),
+    PagePrev,
+    PageNext,
+    /// Bascule le filtre de langue (0 = fra, 1 = eng).
+    ToggleLang,
+    /// Lance le téléchargement de la ligne `i` des résultats affichés.
+    DownloadRow(u32),
+    /// Met en pause/reprend le téléchargement du slot `0..4`.
+    TogglePause(u32),
+    WifiScan,
+    WifiConnect(u32),
+    /// Demande d'arrêt : le backend répond [`UiMsg::NeedPassword`] (§10.5),
+    /// sauf si le processus a déjà les droits root.
+    PowerOff,
+    /// Exécute l'opération en attente ([`ROOT_PENDING`]) avec le mot de
+    /// passe saisi dans la surcouche (§10.5).
+    RootRun,
+    /// Point d'accès Wi-Fi (étape 4) : le backend calcule la séquence
+    /// `nmcli` puis répond par [`UiMsg::NeedPassword`] si root manque.
+    Hotspot,
+}
+
+/// Message émis par le backend vers l'UI.
+///
+/// Ces messages servent de **réveil** : `ui::refresh` ne repeint que si au
+/// moins un message était en file. Les données elles-mêmes sont lues dans
+/// les statiques de [`state`] (source unique), d'où les champs inutilisés
+/// ici — ils documentent ce qui a changé.
+#[allow(dead_code)]
+#[derive(Debug)]
+pub enum UiMsg {
+    /// Mémoire disponible, en Ko.
+    Mem(u64),
+    Server { running: bool, ip: String },
+    /// Rebuild complet de la liste de la bibliothèque.
+    Library(Vec<ZimEntry>),
+    /// Nouvelle page de résultats.
+    Catalog { items: Vec<CatalogItem>, page: usize },
+    Lang(u8),
+    Log(String),
+    Wifi(Vec<(String, u8)>),
+    /// Le backend attend un mot de passe root (§10.5) : la surcouche de
+    /// saisie s'ouvre. La chaîne est le message d'erreur à afficher
+    /// (vide = aucune erreur).
+    NeedPassword(String),
+    /// Avancement d'un téléchargement ; `id` = index du slot (0..4).
+    Download {
+        id: u32,
+        name: String,
+        percent: u8,
+        speed: u64,
+        done: u64,
+        total: u64,
+        paused: bool,
+        finished: bool,
+        error: bool,
+    },
+}
+
+static CMDQ: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());
+static MSGQ: Mutex<Vec<UiMsg>> = Mutex::new(Vec::new());
+
+/// Bibliothèque courante (source de vérité pour les cases à cocher).
+pub static LIBRARY: Mutex<Vec<ZimEntry>> = Mutex::new(Vec::new());
+/// Derniers résultats du catalogue (résolution des lignes « DL »).
+pub static CATALOG: Mutex<Vec<CatalogItem>> = Mutex::new(Vec::new());
+/// Réseaux Wi-Fi du dernier scan.
+pub static WIFI_NETS: Mutex<Vec<(String, u8)>> = Mutex::new(Vec::new());
+/// Dernière recherche : (query, langue).
+pub static LAST_QUERY: Mutex<(String, u8)> = Mutex::new((String::new(), 0));
+/// Page courante du catalogue (0-based).
+pub static PAGE: AtomicU32 = AtomicU32::new(0);
+/// Langue : 0 = fra, 1 = eng.
+pub static LANG: AtomicU8 = AtomicU8::new(0);
+/// État du serveur (lu par les handlers LVGL, écrit par le backend).
+pub static SERVER_RUNNING: AtomicBool = AtomicBool::new(false);
+/// Dernière mémoire disponible connue, en Ko.
+pub static MEM_KB: AtomicU64 = AtomicU64::new(0);
+/// Dernière adresse IP connue (chaîne vide tant qu'aucune interface n'est montée).
+pub static IP: Mutex<String> = Mutex::new(String::new());
+
+/// Opération en attente d'un mot de passe root (§10.5) : posée par le
+/// backend quand il répond [`UiMsg::NeedPassword`], exécutée par
+/// [`Cmd::RootRun`] une fois le mot de passe saisi.
+#[derive(Clone, Debug)]
+pub enum RootPending {
+    PowerOff,
+    /// Connexion à un réseau Wi-Fi (`ssid`).
+    Wifi(String),
+    /// Séquence d'argv (profil + activation du point d'accès) : exécutée
+    /// sous un même `sudo`, en s'arrêtant à la première erreur.
+    Seq(Vec<Vec<String>>),
+}
+
+/// L'opération en attente, le cas échéant.
+pub static ROOT_PENDING: Mutex<Option<RootPending>> = Mutex::new(None);
+
+/// Pousse un ordre vers le backend (appelé depuis les handlers LVGL).
+pub fn push_cmd(cmd: Cmd) {
+    if let Ok(mut q) = CMDQ.lock() {
+        q.push(cmd);
+    }
+}
+
+/// Récupère les ordres en attente (appelé par `app::run`).
+pub fn drain_cmds() -> Vec<Cmd> {
+    CMDQ.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+}
+
+/// Pousse un message vers l'UI (appelé par le backend).
+pub fn push_msg(msg: UiMsg) {
+    if let Ok(mut q) = MSGQ.lock() {
+        q.push(msg);
+    }
+}
+
+/// Récupère les messages en attente (appelé par `ui::refresh`).
+pub fn drain_msgs() -> Vec<UiMsg> {
+    MSGQ.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+}

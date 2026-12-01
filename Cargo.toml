@@ -1,0 +1,50 @@
+[package]
+name = "zerokiwix"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Lanceur et gestionnaire Kiwix pour Cardputer Zero / Raspberry Pi CM0 (sans X11/Wayland)"
+license = "MIT"
+
+[features]
+default = ["color_depth_16"]
+color_depth_16 = ["lvgl-rust/color_depth_16"]
+color_depth_32 = ["lvgl-rust/color_depth_32"]
+
+[dependencies]
+# Async runtime (mono-thread par défaut pour économiser la RAM)
+tokio = { version = "1.54", default-features = false, features = ["rt", "macros", "process", "fs", "io-util", "time", "sync"] }
+
+# HTTP streaming + TLS léger
+reqwest = { version = "0.13", default-features = false, features = ["stream", "rustls", "webpki-roots"] }
+
+# XML streaming (OPDS)
+quick-xml = { version = "0.42", features = ["async-tokio"] }
+
+# Entrées matérielles
+evdev = "0.13"
+
+# Framebuffer Linux
+framebuffer = "0.3"
+
+# LVGL 9 (bindings sûrs, vendored C)
+lvgl-rust = { version = "0.3.2", default-features = false, features = ["use-string-functions"] }
+
+# Utilitaires
+anyhow = "1"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[workspace]
+members = ["."]
