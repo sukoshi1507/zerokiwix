@@ -56,6 +56,10 @@ pub const OK: u32 = 0x7fd48a;
 pub const ERROR: u32 = 0xe88080;
 /// Texte secondaire (valeurs à droite, pastilles).
 pub const DIM: u32 = 0x9aa5b8;
+/// Écrans « démo » (aide, téléchargements) : nuit, ombres et cyan des intros.
+pub const SHOW_NIGHT: u32 = 0x05060c;
+pub const SHOW_SHADOW: u32 = 0x000000;
+pub const SHOW_CYAN: u32 = 0x3de8ff;
 /// Fond de la ligne sélectionnée (§13.1 règle 3).
 pub const SELECTED_ROW: u32 = 0x16253d;
 

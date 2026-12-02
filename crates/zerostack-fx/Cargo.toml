@@ -1,0 +1,10 @@
+[package]
+name = "zerostack-fx"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Reusable demoscene effects and chiptune voices for the ZeroStack apps (Cardputer Zero)"
+
+[dependencies]
+# Le moteur 3D de la famille ; aucune autre dépendance.
+zerostack-cardputer3d = { git = "https://github.com/sukoshi1507/zerostack-cardputer3d", tag = "v0.2.0" }

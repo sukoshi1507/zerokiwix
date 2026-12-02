@@ -54,6 +54,9 @@ use crate::state::{
 use crate::sudo;
 
 mod font;
+mod dlshow;
+mod intro;
+mod stage;
 mod theme;
 
 // ---------------------------------------------------------------------------
@@ -67,6 +70,11 @@ const HOME_ROWS: usize = 6;
 const LIB_ROWS: usize = 8;
 /// Résultats du catalogue + pagination + langue.
 const CAT_ROWS: usize = 10;
+/// Lignes du catalogue, dans l'ordre : la langue, les résultats, la pagination.
+const CAT_LANG: usize = 0;
+const CAT_FIRST: usize = CAT_LANG + 1;
+const CAT_PREV: usize = CAT_FIRST + CAT_ROWS;
+const CAT_NEXT: usize = CAT_PREV + 1;
 const CAT_NAV: usize = 3;
 /// Slots de téléchargement.
 const DL_SLOTS: usize = 4;
@@ -453,12 +461,21 @@ fn on_poweroff(e: &Event<'_>, _: u32) {
 
 /// Catalogue : lignes 0..9 = téléchargement, 10/11 = pagination,
 /// 12 = langue (§13.1 : écran Télécharger).
-fn on_cat(_: &Event<'_>, i: u32) {
+fn on_cat(e: &Event<'_>, i: u32) {
     match i {
-        0..=9 => state::push_cmd(Cmd::DownloadRow(i)),
+        0..=9 => {
+            state::push_cmd(Cmd::DownloadRow(i));
+            // Sans changer d'écran, rien ne montrait que l'appui avait agi
+            // (progression comme refus s'affichent là-bas).
+            let _ = e.lv().post(goto_downloads, ());
+        }
         10 => state::push_cmd(Cmd::PagePrev),
         11 => state::push_cmd(Cmd::PageNext),
-        _ => state::push_cmd(Cmd::ToggleLang),
+        _ => {
+            // On reste sur la ligne de langue pour pouvoir la faire défiler.
+            CAT_WANT_FIRST.store(false, Ordering::Relaxed);
+            state::push_cmd(Cmd::ToggleLang);
+        }
     }
 }
 
@@ -478,7 +495,17 @@ fn on_search_submit(e: &Event<'_>, _: ()) {
     let _ = e.lv().post(goto_catalog, ());
 }
 
+fn goto_downloads(lv: &mut Lvgl, _: ()) {
+    goto(lv, Screen::Downloads);
+}
+
 fn goto_catalog(lv: &mut Lvgl, _: ()) {
+    // Après une recherche, le focus part du premier résultat, pas de la
+    // ligne de langue située au-dessus.
+    if let Some(Ok(mut sel)) = UI.get().map(|u| u.selections.lock()) {
+        sel[Screen::Catalog.idx()] = CAT_FIRST;
+    }
+    CAT_WANT_FIRST.store(true, Ordering::Relaxed);
     goto(lv, Screen::Catalog);
 }
 
@@ -516,19 +543,24 @@ fn on_confirm_cancel(e: &Event<'_>, _: ()) {
 }
 
 fn toggle_help(lv: &mut Lvgl, _: ()) {
-    let Some(ui) = UI.get() else { return };
+    if UI.get().is_none() {
+        return;
+    }
     if HELP_OPEN.load(Ordering::Relaxed) {
         HELP_OPEN.store(false, Ordering::Relaxed);
-        set_hidden(lv, ui.help.root, true);
+        intro::close(lv);
     } else {
         HELP_OPEN.store(true, Ordering::Relaxed);
-        set_hidden(lv, ui.help.root, false);
+        intro::open(lv);
     }
+    let Some(ui) = UI.get() else { return };
     rebuild_group(lv, ui);
 }
 
-fn on_help_close(e: &Event<'_>, _: ()) {
-    let _ = e.lv().post(toggle_help, ());
+
+/// Mode démo (§10.9) : fige la démo d'aide à `t` secondes, sans son.
+pub fn demo_intro_at(t: f32) {
+    stage::freeze(t);
 }
 
 /// Mode démo (§10.9) : ouvre l'aide pour une capture `--png`.
@@ -549,6 +581,10 @@ fn open_password(lv: &mut Lvgl, err: &str) {
         // Déjà ouverte (double réponse du backend) : motif seul mis à jour.
         set_pw_title(lv, ui, err);
         return;
+    }
+    // La démo couvre tout l'écran : elle cède la place à la saisie.
+    if HELP_OPEN.swap(false, Ordering::Relaxed) {
+        intro::close(lv);
     }
     // La confirmation reste en dessous : on la referme pour ne pas
     // superposer deux panneaux.
@@ -664,7 +700,7 @@ struct SearchUi {
 }
 
 struct CatUi {
-    /// 10 résultats + `◀ Précédent` + `Suivant ▶` + `Langue`.
+    /// `Langue` + 10 résultats + `◀ Précédent` + `Suivant ▶`.
     rows: Vec<Row>,
 }
 
@@ -691,10 +727,6 @@ struct ConfirmUi {
     rows: Vec<Row>,
 }
 
-struct HelpUi {
-    root: Handle<Obj>,
-    rows: Vec<Row>,
-}
 
 struct PwUi {
     root: Handle<Obj>,
@@ -715,6 +747,52 @@ struct DlState {
     error: bool,
 }
 
+/// Texte et couleur de l'état d'un téléchargement.
+fn dl_status(d: &DlState) -> (String, u32) {
+    if d.error {
+        (i18n::dl_error().to_string(), theme::ERROR)
+    } else if d.finished {
+        (i18n::dl_done(&human_size(d.total)), theme::OK)
+    } else if d.paused {
+        (i18n::dl_paused(d.percent), theme::WARN)
+    } else {
+        (i18n::dl_running(d.percent, d.speed / 1024), theme::TEXT)
+    }
+}
+
+/// Ce que la page des téléchargements montre en démo.
+fn dl_view(ui: &Ui) -> dlshow::View {
+    let selected = ui.selection(Screen::Downloads);
+    let mut view = dlshow::View {
+        log: ui.log.lock().map(|l| l.clone()).unwrap_or_default(),
+        ..dlshow::View::default()
+    };
+    let Ok(slots) = ui.slots.lock() else { return view };
+    for (i, d) in slots.iter().enumerate().take(DL_SLOTS) {
+        let Some(d) = d else { continue };
+        if i == selected {
+            view.selected = view.items.len();
+        }
+        let (status, color) = dl_status(d);
+        view.items.push(dlshow::Item {
+            name: d.name.clone(),
+            status,
+            color,
+            percent: d.percent,
+            state: if d.error {
+                dlshow::State::Failed
+            } else if d.finished {
+                dlshow::State::Done
+            } else if d.paused {
+                dlshow::State::Paused
+            } else {
+                dlshow::State::Running
+            },
+        });
+    }
+    view
+}
+
 struct Ui {
     title_name: Handle<Label>,
     title_info: Handle<Label>,
@@ -728,7 +806,6 @@ struct Ui {
     server: ServerUi,
     sys: SysUi,
     confirm: ConfirmUi,
-    help: HelpUi,
     pw: PwUi,
     /// Pile d'écrans : l'Accueil est toujours en dessous (§13.1).
     stack: Mutex<Vec<Screen>>,
@@ -767,7 +844,8 @@ impl Ui {
         if PW_OPEN.load(Ordering::Relaxed) {
             Some(&self.pw.rows)
         } else if HELP_OPEN.load(Ordering::Relaxed) {
-            Some(&self.help.rows)
+            // La démo n'a pas de lignes : son canevas reçoit les touches.
+            Some(&[])
         } else if CONFIRM_OPEN.load(Ordering::Relaxed) {
             Some(&self.confirm.rows)
         } else {
@@ -799,6 +877,8 @@ static QUITING: AtomicBool = AtomicBool::new(false);
 /// Dernier objet focalisé connu de [`sync_markers`] (adresse en `usize`) :
 /// les marqueurs ne sont réécrits que si le focus bouge.
 static LAST_FOCUS: Mutex<usize> = Mutex::new(0);
+/// Le catalogue attend ses résultats : le focus ira sur le premier.
+static CAT_WANT_FIRST: AtomicBool = AtomicBool::new(false);
 /// Dernière [`group_signature`] : le groupe n'est reconstruit que si la
 /// structure a changé (sinon le focus sauterait à chaque frame).
 static LAST_STRUCT: AtomicU64 = AtomicU64::new(0);
@@ -937,17 +1017,10 @@ pub fn build(lv: &mut Lvgl) -> Result<()> {
     // en dernier : il passe au-dessus de la confirmation (§10.5).
     let mut scr = lv.screen_active_mut().ok_or_else(|| anyhow!("aucun écran actif"))?;
     let confirm_root = theme::panel(&mut scr)?;
-    let help_root = theme::panel(&mut scr)?;
     let pw_root = theme::panel(&mut scr)?;
     drop(scr);
     if let Ok(mut p) = confirm_root.get_mut(lv) {
         theme::style_panel(&mut p);
-    }
-    if let Ok(mut p) = help_root.get_mut(lv) {
-        theme::style_panel(&mut p);
-        // L'aide porte quatre lignes de corps + un bouton : un cran plus
-        // haut que les autres panneaux.
-        p.set_size(300, pct(78));
     }
     if let Ok(mut p) = pw_root.get_mut(lv) {
         theme::style_panel(&mut p);
@@ -955,7 +1028,6 @@ pub fn build(lv: &mut Lvgl) -> Result<()> {
         p.set_size(300, pct(80));
     }
     let confirm = build_confirm(lv, confirm_root)?;
-    let help = build_help(lv, help_root)?;
     let pw = build_password(lv, pw_root)?;
     crate::zlog!("[zk] build: surcouches OK");
 
@@ -972,10 +1044,13 @@ pub fn build(lv: &mut Lvgl) -> Result<()> {
         server,
         sys,
         confirm,
-        help,
         pw,
         stack: Mutex::new(vec![Screen::Home]),
-        selections: Mutex::new([0; i18n::SCREEN_COUNT]),
+        selections: Mutex::new({
+            let mut s = [0; i18n::SCREEN_COUNT];
+            s[i18n::S_CATALOG] = CAT_FIRST;
+            s
+        }),
         slots: Mutex::new(Vec::new()),
         log: Mutex::new(String::new()),
     });
@@ -1066,18 +1141,20 @@ fn build_catalog(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<CatUi> {
     drop(p);
 
     let mut rows = Vec::with_capacity(CAT_ROWS + CAT_NAV);
+    // La langue d'abord : en haut de l'écran, sans descendre toute la liste.
+    // Le dernier argument de `on_cat` désigne l'action, pas la position.
+    let lang = make_row(lv, page, "", None, (CAT_ROWS + 2) as u32, on_cat, false)?;
+    set_static(lv, lang.name, || i18n::lang_btn());
+    rows.push(lang);
     for i in 0..CAT_ROWS {
         rows.push(make_row(lv, page, "", Some(""), i as u32, on_cat, false)?);
     }
     let prev = make_row(lv, page, "", None, CAT_ROWS as u32, on_cat, false)?;
     let next = make_row(lv, page, "", None, (CAT_ROWS + 1) as u32, on_cat, false)?;
-    let lang = make_row(lv, page, "", None, (CAT_ROWS + 2) as u32, on_cat, false)?;
     set_static(lv, prev.name, || i18n::prev_btn().to_string());
     set_static(lv, next.name, || i18n::next_btn().to_string());
-    set_static(lv, lang.name, || i18n::lang_btn());
     rows.push(prev);
     rows.push(next);
-    rows.push(lang);
     Ok(CatUi { rows })
 }
 
@@ -1092,6 +1169,11 @@ fn build_downloads(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<DlUi> {
         // Une ligne par slot : nom à gauche, état à droite ; Entrée met en
         // pause/reprend (§13.1). Pas de barre : aucun composant standard.
         rows.push(make_row(lv, page, "", Some(""), i as u32, on_pause, false)?);
+    }
+    for r in &rows {
+        if let Ok(o) = r.btn.get(lv) {
+            dlshow::watch_keys(o.as_ptr());
+        }
     }
     if let Ok(mut l) = log.get_mut(lv) {
         l.set_width(pct(100));
@@ -1184,21 +1266,6 @@ fn build_confirm(lv: &mut Lvgl, root: Handle<Obj>) -> Result<ConfirmUi> {
     Ok(ConfirmUi { root, rows: vec![yes, no] })
 }
 
-/// Panneau d'aide (touche H) : rappel des touches de l'écran.
-fn build_help(lv: &mut Lvgl, root: Handle<Obj>) -> Result<HelpUi> {
-    let mut p = gl(root.get_mut(lv))?;
-    let title = make_label(&mut p, false)?;
-    let body = make_label(&mut p, true)?;
-    drop(p);
-
-    let close = make_prow(lv, &root, on_help_close, on_help_close)?;
-    set_static(lv, title, || i18n::help_title().to_string());
-    set_static(lv, body, || i18n::help_body().to_string());
-    set_static(lv, close.name, || i18n::close_btn().to_string());
-    panel_label(lv, title, theme::PRIMARY, font::ui());
-    panel_label(lv, body, theme::TEXT, font::row());
-    Ok(HelpUi { root, rows: vec![close] })
-}
 
 /// Panneau de saisie du mot de passe root (§10.5) : champ en mode mot de
 /// passe + les deux boutons. Échap annule depuis les trois objets. Le
@@ -1309,6 +1376,7 @@ fn quit() {
         return;
     }
     crate::zlog!("[zk] quit");
+    stage::sound(None, 0.0, false);
     state::push_cmd(Cmd::StopServer);
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(600));
@@ -1402,11 +1470,7 @@ fn rebuild_group(lv: &mut Lvgl, ui: &Ui) {
             }
         }
     } else if HELP_OPEN.load(Ordering::Relaxed) {
-        for r in &ui.help.rows {
-            if row_visible(lv, r) {
-                objs.push(r.btn);
-            }
-        }
+        // La démo : son canevas est ajouté plus bas.
     } else if CONFIRM_OPEN.load(Ordering::Relaxed) {
         for r in &ui.confirm.rows {
             if row_visible(lv, r) {
@@ -1437,18 +1501,32 @@ fn rebuild_group(lv: &mut Lvgl, ui: &Ui) {
         }
     }
 
+    if HELP_OPEN.load(Ordering::Relaxed) && !PW_OPEN.load(Ordering::Relaxed) {
+        intro::focus(lv);
+    }
+
     // Le focus revient sur l'objet précédent s'il est encore là, sinon sur
     // la ligne mémorisée de l'écran (début de surcouche sinon) — LVGL ne
     // focalise automatiquement que le premier objet ajouté.
     let want = if overlay { 0 } else { ui.selection(ui.current_screen()) };
-    let target = before
-        .filter(|p| ptrs.contains(p))
-        .or_else(|| {
-            objs.get(want)
-                .and_then(|h| h.get(lv).ok())
-                .map(|o| o.as_ptr())
-                .filter(|p| ptrs.contains(p))
-        });
+    // Pendant le chargement, seule la ligne de langue existe et prend le
+    // focus : dès que les résultats arrivent, il passe au premier, sans quoi
+    // Entrée changerait la langue au lieu de télécharger.
+    let first = (!overlay
+        && ui.current_screen() == Screen::Catalog
+        && CAT_WANT_FIRST.load(Ordering::Relaxed))
+    .then(|| ui.cat.rows[CAT_FIRST].btn.get(lv).ok().map(|o| o.as_ptr()))
+    .flatten()
+    .filter(|p| ptrs.contains(p));
+    if first.is_some() {
+        CAT_WANT_FIRST.store(false, Ordering::Relaxed);
+    }
+    let target = first.or(before.filter(|p| ptrs.contains(p))).or_else(|| {
+        objs.get(want)
+            .and_then(|h| h.get(lv).ok())
+            .map(|o| o.as_ptr())
+            .filter(|p| ptrs.contains(p))
+    });
     if let Some(p) = target {
         // SAFETY : objet vivant, ajouté au groupe juste au-dessus.
         unsafe { sys::lv_group_focus_obj(p) };
@@ -1567,9 +1645,25 @@ pub fn refresh(lv: &mut Lvgl) {
     if keyboard::HELP.swap(false, Ordering::Relaxed) {
         toggle_help(lv, ());
     }
+    if intro::tick(lv) {
+        toggle_help(lv, ());
+    }
     let Some(ui) = UI.get() else { return };
 
     sync_markers(lv, ui);
+
+    // La page des téléchargements est une démo, que toute surcouche masque ;
+    // ailleurs (hors aide), silence.
+    if !HELP_OPEN.load(Ordering::Relaxed) {
+        if ui.current_screen() == Screen::Downloads && overlay_code() == 0 {
+            dlshow::tick(|| dl_view(ui));
+        } else {
+            dlshow::hide();
+            stage::sound(None, 0.0, false);
+        }
+    } else {
+        dlshow::hide();
+    }
 
     let msgs = state::drain_msgs();
     if msgs.is_empty() {
@@ -1666,7 +1760,7 @@ fn render(lv: &mut Lvgl, ui: &Ui) {
 
     // --- Catalogue : titre + taille, pagination, langue -------------------
     for i in 0..CAT_ROWS {
-        let r = &ui.cat.rows[i];
+        let r = &ui.cat.rows[CAT_FIRST + i];
         match cat.get(i) {
             Some(item) => {
                 set_hidden(lv, r.btn, false);
@@ -1680,8 +1774,8 @@ fn render(lv: &mut Lvgl, ui: &Ui) {
     }
     // « Précédent » masqué sur la première page, « Suivant » sur la
     // dernière (page complète) : une ligne masquée est ignorée (règle 7).
-    set_hidden(lv, ui.cat.rows[CAT_ROWS].btn, page == 0);
-    set_hidden(lv, ui.cat.rows[CAT_ROWS + 1].btn, cat.len() < CAT_ROWS);
+    set_hidden(lv, ui.cat.rows[CAT_PREV].btn, page == 0);
+    set_hidden(lv, ui.cat.rows[CAT_NEXT].btn, cat.len() < CAT_ROWS);
 
     // --- Téléchargements : 4 slots, ligne 0 toujours visible -------------
     for i in 0..DL_SLOTS {
@@ -1699,15 +1793,7 @@ fn render(lv: &mut Lvgl, ui: &Ui) {
             Some(d) => {
                 set_hidden(lv, r.btn, false);
                 label_text(lv, r.name, &d.name);
-                let (status, color) = if d.error {
-                    (i18n::dl_error().to_string(), theme::ERROR)
-                } else if d.finished {
-                    (i18n::dl_done(&human_size(d.total)), theme::OK)
-                } else if d.paused {
-                    (i18n::dl_paused(d.percent), theme::WARN)
-                } else {
-                    (i18n::dl_running(d.percent, d.speed / 1024), theme::TEXT)
-                };
+                let (status, color) = dl_status(d);
                 if let Some(v) = r.value {
                     label_text(lv, v, &status);
                     text_color(lv, v, color);

@@ -34,6 +34,10 @@ lvgl-rust = { version = "0.3.2", default-features = false, features = ["use-stri
 anyhow = "1"
 # `statvfs` (espace libre) ; déjà présent dans l'arbre via tokio
 libc = "0.2"
+# Effets de démo et chiptune de la famille ZeroStack (écran d'aide)
+# Effets et son recréés ici, rangés à part pour les autres projets
+zerostack-fx = { path = "crates/zerostack-fx" }
+zerostack-cardputer3d = { git = "https://github.com/sukoshi1507/zerostack-cardputer3d", tag = "v0.2.0" }
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
@@ -49,4 +53,5 @@ strip = true
 opt-level = 1
 
 [workspace]
-members = ["."]
+members = [".", "crates/zerostack-fx"]
+default-members = [".", "crates/zerostack-fx"]

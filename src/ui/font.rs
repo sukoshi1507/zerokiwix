@@ -46,6 +46,9 @@ const SIZE_ROW: i32 = 11;
 /// (`widgets.rs::footer`, `screens.rs::draw_rows`).
 const SIZE_SMALL: i32 = 10;
 
+/// Titres de la démo d'aide.
+const SIZE_BIG: i32 = 30;
+
 /// Chemins candidats, dans l'ordre (§10.3).
 ///
 /// **Préfixe `A:` obligatoire** : `LV_FS_DEFAULT_DRIVER_LETTER 0` impose les
@@ -66,6 +69,13 @@ static FONT: Slot = Slot::new();
 static SMALL: Slot = Slot::new();
 /// Idem pour [`row`] (libellés de lignes de liste).
 static ROW: Slot = Slot::new();
+/// Idem pour [`big`] (titres de la démo d'aide).
+static BIG: Slot = Slot::new();
+
+/// Grande police des titres de la démo d'aide.
+pub fn big() -> Option<&'static Font> {
+    font_of(&BIG, SIZE_BIG, "titre")
+}
 
 /// Police du corps (12 px) : titres et texte courant.
 pub fn ui() -> Option<&'static Font> {
@@ -116,7 +126,7 @@ impl Slot {
 /// doit alors faire recalculer les styles.
 pub fn select_language() -> bool {
     let mut changed = false;
-    for (slot, size, tag) in [(&FONT, SIZE, "corps"), (&ROW, SIZE_ROW, "ligne"), (&SMALL, SIZE_SMALL, "petite")] {
+    for (slot, size, tag) in [(&FONT, SIZE, "corps"), (&ROW, SIZE_ROW, "ligne"), (&SMALL, SIZE_SMALL, "petite"), (&BIG, SIZE_BIG, "titre")] {
         let Some(&live) = slot.live.get() else { continue };
         let source = slot.wanted(size, tag);
         if live == 0 || source == 0 {

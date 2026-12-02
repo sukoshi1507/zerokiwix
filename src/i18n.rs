@@ -237,6 +237,15 @@ pub fn dl_running(percent: u8, kbps: u64) -> String {
 
 /// Aucun téléchargement en cours (ligne 0 de l'écran Téléchargements,
 /// visible pour que le groupe de focus reste navigable, §13.1).
+pub fn dl_hint() -> &'static str {
+    t([
+        "F/X choisir   Entrée pause   M son   Échap retour",
+        "F/X select   Enter pause   M sound   Esc back",
+        "F/X 選択   Enter 一時停止   M 音   Esc 戻る",
+        "F/X 选择   Enter 暂停   M 声音   Esc 返回",
+    ])
+}
+
 pub fn dl_empty() -> &'static str {
     t(["Aucun téléchargement", "No download", "ダウンロードはありません", "没有下载任务"])
 }
@@ -345,10 +354,6 @@ pub fn help_body() -> &'static str {
         "↑↓ または F/X：移動\nEnter：決定\nEsc：戻る（ホームでは終了）\nH：ヘルプの表示 / 非表示",
         "↑↓ 或 F/X：移动\nEnter：选择\nEsc：返回（主页：退出）\nH：显示 / 隐藏帮助",
     ])
-}
-
-pub fn close_btn() -> &'static str {
-    t(["Fermer", "Close", "閉じる", "关闭"])
 }
 
 pub fn confirm_title() -> &'static str {
@@ -531,6 +536,43 @@ pub fn err_wifi(e: &str) -> String {
     }
 }
 
+// --- Démo d'aide ------------------------------------------------------------
+
+pub fn intro_tagline() -> &'static str {
+    t(["Le savoir, même hors ligne", "Knowledge, even offline", "オフラインでも知識を", "离线也有知识"])
+}
+
+pub fn intro_how() -> &'static str {
+    t(["Mode d'emploi", "How it works", "使い方", "使用方法"])
+}
+
+/// Trois lignes ; l'adresse du serveur est affichée dessous.
+pub fn intro_steps() -> &'static str {
+    t([
+        "1. Télécharger un fichier ZIM\n2. Le cocher dans la bibliothèque\n3. Démarrer le serveur, puis ouvrir :",
+        "1. Download a ZIM file\n2. Tick it in the library\n3. Start the server, then open:",
+        "1. ZIM ファイルをダウンロード\n2. ライブラリで選択\n3. サーバーを起動して開く：",
+        "1. 下载 ZIM 文件\n2. 在书库中勾选\n3. 启动服务器，然后打开：",
+    ])
+}
+
+pub fn intro_thanks() -> &'static str {
+    t(["Merci à la famille", "Greetings to the family", "ファミリーに感謝", "向大家庭致意"])
+}
+
+pub fn intro_scroller() -> &'static str {
+    t([
+        "ZEROKIWIX présente : Wikipédia dans la poche, sans réseau ... LVGL, Rust et quelques mégaoctets de RAM ... salut à ZeroMount, ZeroTag, ZeroCart, ZeroTier et ZeroPtimize !",
+        "ZEROKIWIX presents: Wikipedia in your pocket, no network needed ... LVGL, Rust and a few megabytes of RAM ... greetings to ZeroMount, ZeroTag, ZeroCart, ZeroTier and ZeroPtimize!",
+        "ZEROKIWIX がお届け：ネットなしでポケットに Wikipedia ... LVGL と Rust、数メガバイトの RAM ... ZeroMount、ZeroTag、ZeroCart、ZeroTier、ZeroPtimize によろしく！",
+        "ZEROKIWIX 呈现：无需网络，口袋里的维基百科 ... LVGL、Rust 和几兆内存 ... 向 ZeroMount、ZeroTag、ZeroCart、ZeroTier、ZeroPtimize 问好！",
+    ])
+}
+
+pub fn intro_hint() -> &'static str {
+    t(["Z/C scène   M son   Échap retour", "Z/C scene   M sound   Esc back", "Z/C シーン   M 音   Esc 戻る", "Z/C 场景   M 声音   Esc 返回"])
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -575,7 +617,13 @@ pub(crate) mod tests {
                 poweroff_btn(),
                 help_title(),
                 help_body(),
-                close_btn(),
+                intro_tagline(),
+                intro_how(),
+                intro_steps(),
+                intro_thanks(),
+                intro_scroller(),
+                intro_hint(),
+                dl_hint(),
                 confirm_title(),
                 confirm_body(),
                 confirm_yes(),

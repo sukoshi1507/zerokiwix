@@ -51,6 +51,8 @@ pub struct Args {
     pub lang: u8,
     /// Nombre d'itérations de la boucle LVGL avant capture.
     pub frames: u32,
+    /// Instant de la démo d'aide capturée, en secondes.
+    pub at: f32,
 }
 
 /// Scènes rendables.
@@ -116,6 +118,7 @@ fn usage() -> &'static str {
      \x20 --demo <scène> --png <f>  rend une scène hors matériel dans un PNG\n\
      \x20 --lang fr|en|ja|zh        langue du mode démo (défaut : fr)\n\
      \x20 --frames <n>              itérations LVGL avant capture (défaut : 300)\n\
+     \x20 --at <s>                  instant de la démo d'aide (défaut : 2)\n\
      \x20 --help                    cette aide\n\
      \n\
      Scènes : home, library, search, catalog, downloads, server, system,\n\
@@ -131,6 +134,7 @@ pub fn parse() -> Result<Option<Args>> {
     let mut png: Option<PathBuf> = None;
     let mut lang: u8 = 0;
     let mut frames: u32 = 300;
+    let mut at: f32 = 2.0;
 
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -164,6 +168,10 @@ pub fn parse() -> Result<Option<Args>> {
                 let v = it.next().ok_or_else(|| anyhow!("--frames attend un nombre"))?;
                 frames = v.parse().context("--frames : nombre invalide")?;
             }
+            "--at" => {
+                let v = it.next().ok_or_else(|| anyhow!("--at attend des secondes"))?;
+                at = v.parse().context("--at : nombre invalide")?;
+            }
             "--help" | "-h" => {
                 print!("{}", usage());
                 std::process::exit(0);
@@ -174,7 +182,7 @@ pub fn parse() -> Result<Option<Args>> {
 
     match (scene, png) {
         (None, None) => Ok(None),
-        (Some(scene), Some(png)) => Ok(Some(Args { scene: Scene::parse(&scene)?, png, lang, frames })),
+        (Some(scene), Some(png)) => Ok(Some(Args { scene: Scene::parse(&scene)?, png, lang, frames, at })),
         (Some(_), None) => bail!("--demo demande aussi --png <fichier>"),
         (None, Some(_)) => bail!("--png demande aussi --demo <scène>"),
     }
@@ -366,6 +374,7 @@ pub fn run(args: Args) -> Result<()> {
     //    doit être posée quand les widgets écrivent leurs textes fixes.
     seed(args.lang);
 
+    ui::demo_intro_at(args.at);
     ui::build(&mut session)?;
 
     // 4. Boucle LVGL : on laisse la scène se peindre, puis on capture.

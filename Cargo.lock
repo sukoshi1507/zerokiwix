@@ -2148,6 +2148,20 @@ dependencies = [
  "reqwest",
  "tokio",
  "tokio-util",
+ "zerostack-cardputer3d",
+ "zerostack-fx",
+]
+
+[[package]]
+name = "zerostack-cardputer3d"
+version = "0.2.0"
+source = "git+https://github.com/sukoshi1507/zerostack-cardputer3d?tag=v0.2.0#a847cd8346afed4321e8a7296aa4c023d9141b42"
+
+[[package]]
+name = "zerostack-fx"
+version = "0.1.0"
+dependencies = [
+ "zerostack-cardputer3d",
 ]
 
 [[package]]

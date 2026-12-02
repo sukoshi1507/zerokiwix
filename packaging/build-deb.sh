@@ -30,6 +30,14 @@ if [ ! -f "$ROOT/packaging/icon.png" ]; then
     python3 "$ROOT/tools/make_logo.py"
 fi
 
+# La glibc de l'appareil est la 2.41 : un symbole plus récent (la chaîne croisée
+# de l'hôte l'est souvent) donnerait un paquet qui ne démarre pas.
+OBJDUMP="${OBJDUMP:-aarch64-linux-gnu-objdump}"
+SYMS="$("$OBJDUMP" -T "$TARGET/zerokiwix")"
+if printf '%s\n' "$SYMS" | grep -E 'GLIBC_2\.(4[2-9]|[5-9][0-9])'; then
+    echo "the binary needs a glibc newer than the device's 2.41 (see src/compat.rs)" >&2; exit 1
+fi
+
 rm -rf "$STAGE"
 install -d -m 755 "$STAGE/DEBIAN" "$STAGE/usr/bin" \
     "$STAGE/usr/share/APPLaunch/applications" "$STAGE/usr/share/APPLaunch/share/images" \
@@ -84,6 +92,7 @@ Installed-Size: ${SIZE}
 Section: education
 Priority: optional
 Depends: fonts-noto-cjk, kiwix-tools, curl, network-manager, sudo
+Recommends: pipewire-bin, alsa-utils
 Description: Offline Kiwix reader and server for the Cardputer Zero
  Reads and serves Kiwix archives (ZIM) on a Cardputer Zero / Raspberry Pi CM0
  without X11 or Wayland: browse a catalog, download archives with resume,

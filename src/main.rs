@@ -3,6 +3,8 @@
 mod app;
 #[allow(dead_code)]
 mod catalog;
+mod compat;
+mod music;
 mod demo;
 #[allow(dead_code)]
 mod download;
