@@ -230,6 +230,47 @@ pub fn dl_paused(percent: u8) -> String {
     format!("‖ {percent}%")
 }
 
+pub fn dl_paused_size(size: &str) -> String {
+    format!("‖ {size}")
+}
+pub fn home_downloads_count(pending: usize) -> String {
+    match pending {
+        0 => home_downloads().to_string(),
+        n => format!("{} ({n})", home_downloads()),
+    }
+}
+pub fn list_full() -> &'static str {
+    t([
+        "Liste pleine : supprimez une ligne (D)",
+        "List full: delete a line (D)",
+        "一覧がいっぱいです：D で削除してください",
+        "列表已满：请按 D 删除一项",
+    ])
+}
+pub fn not_in_catalog() -> &'static str {
+    t([
+        "Cette édition n'est plus au catalogue : D pour l'effacer",
+        "This edition left the catalog: D to delete it",
+        "この版はカタログにありません：D で削除",
+        "目录中已无此版本：按 D 删除",
+    ])
+}
+pub fn press_again_to_delete(name: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Encore D pour effacer {name}"),
+        Lang::En => format!("D again to delete {name}"),
+        Lang::Ja => format!("もう一度 D で削除：{name}"),
+        Lang::Zh => format!("再按 D 删除：{name}"),
+    }
+}
+pub fn deleted(name: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Effacé : {name}"),
+        Lang::En => format!("Deleted: {name}"),
+        Lang::Ja => format!("削除しました：{name}"),
+        Lang::Zh => format!("已删除：{name}"),
+    }
+}
 pub fn dl_running(percent: u8, kbps: u64) -> String {
     let unit = t(["Ko/s", "kB/s", "kB/s", "kB/s"]);
     format!("{percent}% — {kbps} {unit}")
@@ -239,10 +280,10 @@ pub fn dl_running(percent: u8, kbps: u64) -> String {
 /// visible pour que le groupe de focus reste navigable, §13.1).
 pub fn dl_hint() -> &'static str {
     t([
-        "F/X choisir   Entrée pause   M son   Échap retour",
-        "F/X select   Enter pause   M sound   Esc back",
-        "F/X 選択   Enter 一時停止   M 音   Esc 戻る",
-        "F/X 选择   Enter 暂停   M 声音   Esc 返回",
+        "F/X choisir  Entrée pause/reprise  D effacer  M son  Échap",
+        "F/X select  Enter pause/resume  D delete  M sound  Esc",
+        "F/X 選択  Enter 停止/再開  D 削除  M 音  Esc",
+        "F/X 选择  Enter 暂停/继续  D 删除  M 声音  Esc",
     ])
 }
 
@@ -624,6 +665,8 @@ pub(crate) mod tests {
                 intro_scroller(),
                 intro_hint(),
                 dl_hint(),
+                list_full(),
+                not_in_catalog(),
                 confirm_title(),
                 confirm_body(),
                 confirm_yes(),

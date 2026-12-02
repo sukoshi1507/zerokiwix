@@ -20,11 +20,14 @@ use super::stage::{self, Canvas, Face, H, Tune, Txt, W};
 use super::theme;
 use crate::i18n;
 use crate::music;
+use crate::state::{self, Cmd};
 
 /// Environ 16 images par seconde : le processeur sert aussi au téléchargement.
 const FRAME: Duration = Duration::from_millis(60);
 const LIST_Y: i32 = 94;
 const LINE_H: i32 = 15;
+/// Lignes visibles à la fois ; la liste défile avec la sélection.
+const VISIBLE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
@@ -53,6 +56,11 @@ pub struct View {
 }
 
 impl View {
+    /// Les lignes à l'écran, avec leur rang.
+    fn window(&self) -> impl Iterator<Item = (usize, &Item)> {
+        let first = self.selected.saturating_sub(VISIBLE - 1);
+        self.items.iter().enumerate().skip(first).take(VISIBLE)
+    }
     fn count(&self, s: State) -> usize {
         self.items.iter().filter(|i| i.state == s).count()
     }
@@ -127,8 +135,8 @@ fn paint<S: Surface>(c: &mut S, v: &View, t: f32) {
     c.fill_rect(0, 0, W, 17, theme::SHOW_NIGHT);
     copper(c, 15, 3, t);
     panel(c, 4, LIST_Y - 2, W - 8, 4 * LINE_H + 2, col);
-    for (i, item) in v.items.iter().take(4).enumerate() {
-        let y = LIST_Y + i as i32 * LINE_H;
+    for (line, (i, item)) in v.window().enumerate() {
+        let y = LIST_Y + line as i32 * LINE_H;
         if i == v.selected {
             c.fill_rect(6, y - 1, W - 12, LINE_H, theme::SELECTED_ROW);
         }
@@ -144,7 +152,7 @@ fn paint<S: Surface>(c: &mut S, v: &View, t: f32) {
 fn texts(v: &View, row: &dyn Fn(&str) -> i32) -> Vec<Txt> {
     let mut out = vec![
         Txt::left(i18n::screen_title(i18n::S_DOWNLOADS), 8, 0, Face::Body, theme::PRIMARY),
-        Txt::right(i18n::dl_active(v.count(State::Running) + v.count(State::Paused)), W - 8, 2, Face::Small, theme::DIM),
+        Txt::right(i18n::dl_active(v.count(State::Running)), W - 8, 2, Face::Small, theme::DIM),
     ];
     if !v.log.is_empty() {
         out.push(Txt::left(clip(&v.log, W - 12, row), 6, 19, Face::Row, theme::WARN));
@@ -152,8 +160,8 @@ fn texts(v: &View, row: &dyn Fn(&str) -> i32) -> Vec<Txt> {
     if v.items.is_empty() {
         out.push(Txt::centred(i18n::dl_empty(), LIST_Y + 20, Face::Body, theme::TEXT));
     }
-    for (i, item) in v.items.iter().take(4).enumerate() {
-        let y = LIST_Y + i as i32 * LINE_H - 2;
+    for (line, (i, item)) in v.window().enumerate() {
+        let y = LIST_Y + line as i32 * LINE_H - 2;
         if i == v.selected {
             out.push(Txt::left("▶", 7, y, Face::Row, theme::PRIMARY));
         }
@@ -178,17 +186,21 @@ struct Show {
 static SHOW: Mutex<Option<Show>> = Mutex::new(None);
 
 unsafe extern "C" fn on_key(e: *mut sys::lv_event_t) {
-    // SAFETY : rappel LVGL, `e` est l'événement en cours.
-    if unsafe { sys::lv_event_get_key(e) } == u32::from(b'm') {
+    // SAFETY : rappel LVGL, `e` est l'événement en cours ; la donnée est le
+    // rang de la ligne, posé par `watch_keys`.
+    let (key, row) = unsafe { (sys::lv_event_get_key(e), sys::lv_event_get_user_data(e) as usize as u32) };
+    if key == u32::from(b'm') {
         stage::toggle_mute();
+    } else if key == u32::from(b'd') || key == sys::lv_key_t_LV_KEY_DEL {
+        state::push_cmd(Cmd::DeleteDownload(row));
     }
 }
 
-/// Fait réagir une ligne de la page à la touche M (son).
-pub fn watch_keys(row: *mut sys::lv_obj_t) {
+/// Fait réagir la ligne de rang `index` aux touches M (son) et D (supprimer).
+pub fn watch_keys(row: *mut sys::lv_obj_t, index: u32) {
     // SAFETY : objet vivant, sous le token.
     unsafe {
-        sys::lv_obj_add_event_cb(row, Some(on_key), sys::lv_event_code_t_LV_EVENT_KEY, std::ptr::null_mut());
+        sys::lv_obj_add_event_cb(row, Some(on_key), sys::lv_event_code_t_LV_EVENT_KEY, index as usize as *mut _);
     }
 }
 
@@ -262,6 +274,12 @@ mod tests {
         assert_eq!(three.len(), 3);
         assert_eq!(three[0].color, theme::PRIMARY);
         assert!(picture(&View::default(), 1.0).px.iter().all(|p| *p != 0x123456));
+    }
+
+    #[test]
+    fn a_long_list_scrolls_with_the_selection() {
+        let v = View { items: (0..7).map(|_| item(State::Paused)).collect(), selected: 6, ..View::default() };
+        assert_eq!(v.window().map(|(i, _)| i).collect::<Vec<_>>(), [3, 4, 5, 6]);
     }
 
     #[test]

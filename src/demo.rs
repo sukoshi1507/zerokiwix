@@ -305,39 +305,38 @@ fn seed(lang: u8) {
     }
 
     // Messages de démo : état des slots de téléchargement + journal.
-    state::push_msg(UiMsg::Download {
-        id: 0,
-        name: "wikipedia_fr_all_maxi".into(),
-        percent: 42,
-        speed: 512 * 1024,
-        done: 34_500_000,
-        total: 82_300_000,
-        paused: false,
-        finished: false,
-        error: false,
-    });
-    state::push_msg(UiMsg::Download {
-        id: 1,
-        name: "wiktionary_fr_2025-01".into(),
-        percent: 17,
-        speed: 0,
-        done: 210_000_000,
-        total: 1_240_000_000,
-        paused: true,
-        finished: false,
-        error: false,
-    });
-    state::push_msg(UiMsg::Download {
-        id: 2,
-        name: "gutenberg_fr".into(),
-        percent: 100,
-        speed: 0,
-        done: 68_400_000,
-        total: 68_400_000,
-        paused: false,
-        finished: true,
-        error: false,
-    });
+    state::push_msg(UiMsg::Downloads(vec![
+        state::DlInfo {
+            name: "wikipedia_fr_all_maxi".into(),
+            percent: 42,
+            speed: 512 * 1024,
+            done: 34_500_000,
+            total: 82_300_000,
+            paused: false,
+            finished: false,
+            error: false,
+        },
+        state::DlInfo {
+            name: "wiktionary_fr_2025-01".into(),
+            percent: 17,
+            speed: 0,
+            done: 210_000_000,
+            total: 1_240_000_000,
+            paused: true,
+            finished: false,
+            error: false,
+        },
+        state::DlInfo {
+            name: "gutenberg_fr".into(),
+            percent: 100,
+            speed: 0,
+            done: 68_400_000,
+            total: 68_400_000,
+            paused: false,
+            finished: true,
+            error: false,
+        },
+    ]));
     state::push_msg(UiMsg::Log("wikipedia_fr_all_maxi — 42 %".into()));
 }
 

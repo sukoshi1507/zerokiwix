@@ -10,9 +10,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::catalog::opds::{CatalogItem, OpdsClient};
-use crate::download::manager::{Download, NoSpace, Progress, dest_for};
+use crate::download::jobs::{self, Board, Job, Refusal};
 use crate::i18n;
-use crate::library::{self, human_size};
+use crate::library;
 use crate::server::{KiwixServer, ServerState};
 use crate::settings;
 use crate::state::{
@@ -26,8 +26,8 @@ use crate::system;
 const OPDS_BASE: &str = "https://library.kiwix.org";
 /// Résultats par page (`count=10`, imposé par le cahier des charges).
 const PAGE_SIZE: usize = 10;
-/// Slots de téléchargement affichés.
-const DL_SLOTS: usize = 4;
+/// Délai pour confirmer une suppression par un second appui.
+const CONFIRM_DELETE: Duration = Duration::from_secs(5);
 /// Répertoire des `.zim` par défaut (`ZK_LIB` le remplace).
 ///
 /// Chemin utilisateur (modèle `zeromount` : ses données vivent aussi sous
@@ -41,21 +41,8 @@ fn default_lib_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/tmp/zerokiwix-lib"))
 }
 
-/// Un téléchargement en cours (slot occupé).
-struct Slot {
-    name: String,
-    prog: Arc<Progress>,
-}
-
 /// Point d'entrée de la tâche backend (spawnée par `main`).
 pub async fn run() {
-    let http = match reqwest::Client::builder().user_agent("zerokiwix/0.1").build() {
-        Ok(c) => c,
-        Err(err) => {
-            state::push_msg(UiMsg::Log(format!("HTTP: {err}")));
-            return;
-        }
-    };
     let opds = OpdsClient::new(OPDS_BASE).ok();
     let lib_dir: PathBuf =
         std::env::var("ZK_LIB").map_or_else(|_| default_lib_dir(), PathBuf::from);
@@ -74,10 +61,23 @@ pub async fn run() {
         2,
         Arc::clone(&server_state),
     );
-    let mut slots: Vec<Option<Slot>> = (0..DL_SLOTS).map(|_| None).collect();
+    // Les téléchargements laissés en route (ou toujours actifs) reviennent.
+    let mut board = Board::new(&lib_dir, jobs::spawn_worker);
+    let mut doomed: Option<(String, Instant)> = None;
 
     // État initial : bibliothèque locale + première page du catalogue.
     refresh_library(&lib_dir);
+    sync_downloads(&mut board, &lib_dir);
+    // Un serveur laissé en route est repris, avec ses fichiers cochés.
+    if let Some(served) = server.adopt().await {
+        if let Ok(mut lib) = LIBRARY.lock() {
+            for e in lib.iter_mut() {
+                e.selected = served.contains(&e.path);
+            }
+        }
+        SERVER_RUNNING.store(true, Ordering::Relaxed);
+        state::push_msg(UiMsg::Server { running: true, ip: system::local_ip(None).unwrap_or_default() });
+    }
     if let Some(opds) = &opds {
         do_search(opds, 0).await;
     }
@@ -130,13 +130,9 @@ pub async fn run() {
                         do_search(opds, 0).await;
                     }
                 }
-                Cmd::DownloadRow(i) => start_download(&mut slots, &http, &lib_dir, i as usize),
-                Cmd::TogglePause(i) => {
-                    if let Some(s) = slots.get(i as usize).and_then(|s| s.as_ref()) {
-                        let p = !s.prog.paused.load(Ordering::Relaxed);
-                        s.prog.paused.store(p, Ordering::Relaxed);
-                    }
-                }
+                Cmd::DownloadRow(i) => start_download(&mut board, &lib_dir, i as usize),
+                Cmd::TogglePause(i) => toggle_download(&mut board, opds.as_ref(), &lib_dir, i as usize).await,
+                Cmd::DeleteDownload(i) => delete_download(&mut board, &mut doomed, &lib_dir, i as usize),
                 Cmd::WifiScan => wifi_scan().await,
                 Cmd::WifiConnect(i) => wifi_connect(i as usize).await,
                 Cmd::PowerOff => power_off().await,
@@ -167,21 +163,7 @@ pub async fn run() {
         // Tique rapide (500 ms) : avancement des téléchargements.
         if last_fast.elapsed() >= Duration::from_millis(500) {
             last_fast = Instant::now();
-            for (i, slot) in slots.iter().enumerate() {
-                let Some(s) = slot else { continue };
-                let p = &s.prog;
-                state::push_msg(UiMsg::Download {
-                    id: i as u32,
-                    name: s.name.clone(),
-                    percent: p.percent(),
-                    speed: p.speed.load(Ordering::Relaxed),
-                    done: p.done.load(Ordering::Relaxed),
-                    total: p.total.load(Ordering::Relaxed),
-                    paused: p.paused.load(Ordering::Relaxed),
-                    finished: p.finished.load(Ordering::Relaxed),
-                    error: p.error.load(Ordering::Relaxed),
-                });
-            }
+            sync_downloads(&mut board, &lib_dir);
         }
 
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -235,95 +217,98 @@ async fn do_search(opds: &OpdsClient, page: usize) {
     }
 }
 
+/// Relit les téléchargements et en informe l'interface.
+fn sync_downloads(board: &mut Board, lib_dir: &Path) {
+    let news = board.refresh();
+    if news.finished {
+        // Un fichier est complet : la bibliothèque s'actualise seule.
+        refresh_library(lib_dir);
+    }
+    for message in news.failures {
+        state::push_msg(UiMsg::Log(message));
+    }
+    state::push_msg(UiMsg::Downloads(board.infos()));
+}
+
+fn launch(board: &mut Board, lib_dir: &Path, name: &str, job: &Job) {
+    let message = match board.start(name, job) {
+        Ok(Ok(())) => None,
+        Ok(Err(Refusal::Busy)) => Some(i18n::already_running(name)),
+        Ok(Err(Refusal::TooMany)) => Some(i18n::max_downloads().to_string()),
+        Ok(Err(Refusal::ListFull)) => Some(i18n::list_full().to_string()),
+        Err(err) => Some(i18n::err_download(&err.to_string())),
+    };
+    sync_downloads(board, lib_dir);
+    if let Some(m) = message {
+        state::push_msg(UiMsg::Log(m));
+    }
+}
+
 /// Lance le téléchargement de la ligne `row` des résultats affichés.
-fn start_download(
-    slots: &mut [Option<Slot>],
-    http: &reqwest::Client,
-    lib_dir: &Path,
-    row: usize,
-) {
+fn start_download(board: &mut Board, lib_dir: &Path, row: usize) {
     let item: Option<CatalogItem> = CATALOG.lock().ok().and_then(|c| c.get(row).cloned());
     let Some(item) = item else {
         state::push_msg(UiMsg::Log(i18n::result_missing().into()));
         return;
     };
-    let name = zim_name(&item);
-    let idx = match pick_slot(slots, &name) {
-        Ok(idx) => idx,
-        Err(SlotRefusal::Busy) => {
-            state::push_msg(UiMsg::Log(i18n::already_running(&name)));
-            return;
-        }
-        Err(SlotRefusal::Full) => {
-            state::push_msg(UiMsg::Log(i18n::max_downloads().into()));
-            return;
-        }
-    };
-    let mut dl = Download::new(item.download_url.clone(), dest_for(lib_dir, &name));
-    dl.expected = item.size;
-    let prog = Arc::clone(&dl.progress);
-    let http = http.clone();
-    let dir = lib_dir.to_path_buf();
-
-    slots[idx] = Some(Slot { name: name.clone(), prog: Arc::clone(&prog) });
-    state::push_msg(UiMsg::Download {
-        id: idx as u32,
-        name,
-        percent: 0,
-        speed: 0,
-        done: 0,
-        total: item.size.unwrap_or(0),
-        paused: false,
-        finished: false,
-        error: false,
-    });
-
-    tokio::spawn(async move {
-        if let Err(err) = dl.run(http).await {
-            prog.error.store(true, Ordering::Relaxed);
-            let msg = match err.downcast_ref::<NoSpace>() {
-                Some(n) => i18n::no_space(&human_size(n.need), &human_size(n.free)),
-                None => i18n::err_download(&format!("{err:#}")),
-            };
-            state::push_msg(UiMsg::Log(msg));
-        } else {
-            // Le fichier est complet : la bibliothèque s'actualise seule.
-            refresh_library(&dir);
-        }
-    });
+    let job = Job { url: item.download_url.clone(), size: item.size };
+    launch(board, lib_dir, &zim_name(&item), &job);
 }
 
-/// Pourquoi aucun emplacement n'est attribué.
-#[derive(Debug, PartialEq, Eq)]
-enum SlotRefusal {
-    /// Ce fichier est en cours : deux tâches en append le corrompraient.
-    Busy,
-    /// Les emplacements sont tous actifs.
-    Full,
-}
-
-/// Choisit l'emplacement d'un nouveau téléchargement. Un emplacement dont la
-/// tâche est terminée ou en erreur se réutilise : sans cela, on ne pourrait
-/// jamais réessayer après avoir libéré de la place.
-fn pick_slot(slots: &[Option<Slot>], name: &str) -> Result<usize, SlotRefusal> {
-    let over = |s: &Slot| {
-        s.prog.error.load(Ordering::Relaxed) || s.prog.finished.load(Ordering::Relaxed)
-    };
-    // Le même fichier garde son emplacement.
-    if let Some(i) = slots
-        .iter()
-        .position(|s| s.as_ref().is_some_and(|s| s.name == name))
-    {
-        return match &slots[i] {
-            Some(s) if !over(s) => Err(SlotRefusal::Busy),
-            _ => Ok(i),
-        };
+/// Entrée sur une ligne : pause si elle tourne, reprise sinon.
+async fn toggle_download(board: &mut Board, opds: Option<&OpdsClient>, lib_dir: &Path, i: usize) {
+    let Some(d) = board.get(i).cloned() else { return };
+    if d.finished {
+        return;
     }
-    slots
-        .iter()
-        .position(|s| s.is_none())
-        .or_else(|| slots.iter().position(|s| s.as_ref().is_some_and(over)))
-        .ok_or(SlotRefusal::Full)
+    if !(d.paused || d.error) {
+        board.pause(i);
+        sync_downloads(board, lib_dir);
+        return;
+    }
+    let job = match jobs::read_job(&board.dest(&d.name)) {
+        Some(job) => Some(job),
+        // Fichier entamé sans fiche (version précédente) : le catalogue.
+        None => match opds {
+            Some(opds) => find_in_catalog(opds, &d.name).await,
+            None => None,
+        },
+    };
+    match job {
+        Some(job) => launch(board, lib_dir, &d.name, &job),
+        None => state::push_msg(UiMsg::Log(i18n::not_in_catalog().into())),
+    }
+}
+
+/// Les noms de contenu possibles pour un fichier `contenu[_variante]_date.zim`.
+fn content_names(file: &str) -> Vec<&str> {
+    let stem = file.strip_suffix(".zim").unwrap_or(file);
+    let Some((undated, _)) = stem.rsplit_once('_') else { return vec![stem] };
+    std::iter::once(undated).chain(undated.rsplit_once('_').map(|(n, _)| n)).collect()
+}
+
+async fn find_in_catalog(opds: &OpdsClient, file: &str) -> Option<Job> {
+    for name in content_names(file) {
+        let Ok(items) = opds.by_name(name).await else { continue };
+        if let Some(item) = items.into_iter().find(|i| zim_name(i) == file) {
+            return Some(Job { url: item.download_url, size: item.size });
+        }
+    }
+    None
+}
+
+/// Suppression en deux appuis sur la même ligne.
+fn delete_download(board: &mut Board, doomed: &mut Option<(String, Instant)>, lib_dir: &Path, i: usize) {
+    let Some(name) = board.get(i).map(|d| d.name.clone()) else { return };
+    let confirmed = doomed.take().is_some_and(|(n, at)| n == name && at.elapsed() < CONFIRM_DELETE);
+    if confirmed {
+        board.remove(&name);
+        sync_downloads(board, lib_dir);
+        state::push_msg(UiMsg::Log(i18n::deleted(&name)));
+    } else {
+        state::push_msg(UiMsg::Log(i18n::press_again_to_delete(&name)));
+        *doomed = Some((name, Instant::now()));
+    }
 }
 
 /// Nom de fichier local déduit de l'URL du catalogue.
@@ -576,22 +561,10 @@ fn clear_pending() {
 mod tests {
     use super::*;
 
-    fn slot(name: &str) -> Option<Slot> {
-        Some(Slot { name: name.into(), prog: Arc::new(Progress::default()) })
-    }
-
     #[test]
-    fn a_failed_or_finished_slot_can_be_used_again() {
-        let slots = vec![slot("a"), slot("b")];
-        assert_eq!(pick_slot(&slots, "a"), Err(SlotRefusal::Busy));
-        assert_eq!(pick_slot(&slots, "c"), Err(SlotRefusal::Full));
-        slots[1].as_ref().unwrap().prog.error.store(true, Ordering::Relaxed);
-        assert_eq!(pick_slot(&slots, "b"), Ok(1), "réessai du même fichier");
-        assert_eq!(pick_slot(&slots, "c"), Ok(1));
-        slots[0].as_ref().unwrap().prog.finished.store(true, Ordering::Relaxed);
-        assert_eq!(pick_slot(&slots, "a"), Ok(0));
-        // Un emplacement vide passe avant l'historique.
-        let slots = vec![slots.into_iter().nth(1).unwrap(), None];
-        assert_eq!(pick_slot(&slots, "c"), Ok(1));
+    fn the_content_name_is_guessed_from_the_file_name() {
+        assert_eq!(content_names("wikipedia_fr_all_nopic_2026-05.zim"), ["wikipedia_fr_all_nopic", "wikipedia_fr_all"]);
+        assert_eq!(content_names("ted_mul_life_2026-09.zim"), ["ted_mul_life", "ted_mul"]);
+        assert_eq!(content_names("x.zim"), ["x"]);
     }
 }

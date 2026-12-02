@@ -56,6 +56,17 @@ fn main() -> Result<()> {
 }
 
 async fn run() -> Result<()> {
+    // Processus de téléchargement détaché (`download::jobs`) : ni écran ni
+    // clavier.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == "--worker") {
+        let dest = args.next().ok_or_else(|| anyhow::anyhow!("--worker attend un fichier"))?;
+        if let Some(p) = settings::path() {
+            state::set_lang(settings::load_lang(&p));
+        }
+        return download::jobs::work(std::path::Path::new(&dest)).await;
+    }
+
     // 0. Mode démo (§10.9) : rendu hors matériel, aucun accès au
     //    framebuffer ni au clavier — les captures se font en local.
     if let Some(args) = demo::parse()? {

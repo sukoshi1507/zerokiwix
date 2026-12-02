@@ -83,6 +83,17 @@ impl OpdsClient {
             push("lang", l);
         }
 
+        self.fetch(url, count).await
+    }
+
+    /// Les entrées portant ce nom de contenu (`wikipedia_fr_all`…), pour
+    /// retrouver l'adresse d'un fichier entamé dont on n'a que le nom.
+    pub async fn by_name(&self, name: &str) -> Result<Vec<CatalogItem>> {
+        let url = format!("{}/catalog/v2/entries?count=20&name={}", self.base, urlencoding_minimal(name));
+        self.fetch(url, 20).await
+    }
+
+    async fn fetch(&self, url: String, count: usize) -> Result<Vec<CatalogItem>> {
         let resp = self
             .http
             .get(&url)

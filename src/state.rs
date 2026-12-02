@@ -34,8 +34,10 @@ pub enum Cmd {
     ToggleLang,
     /// Lance le téléchargement de la ligne `i` des résultats affichés.
     DownloadRow(u32),
-    /// Met en pause/reprend le téléchargement du slot `0..4`.
+    /// Met en pause/reprend la ligne `i` des téléchargements.
     TogglePause(u32),
+    /// Supprime la ligne `i` (à confirmer par un second appui).
+    DeleteDownload(u32),
     WifiScan,
     WifiConnect(u32),
     /// Demande d'arrêt : le backend répond [`UiMsg::NeedPassword`] (§10.5),
@@ -72,18 +74,22 @@ pub enum UiMsg {
     /// saisie s'ouvre. La chaîne est le message d'erreur à afficher
     /// (vide = aucune erreur).
     NeedPassword(String),
-    /// Avancement d'un téléchargement ; `id` = index du slot (0..4).
-    Download {
-        id: u32,
-        name: String,
-        percent: u8,
-        speed: u64,
-        done: u64,
-        total: u64,
-        paused: bool,
-        finished: bool,
-        error: bool,
-    },
+    /// La liste des téléchargements a été relue.
+    Downloads(Vec<DlInfo>),
+}
+
+/// Une ligne de la liste des téléchargements.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DlInfo {
+    pub name: String,
+    pub percent: u8,
+    pub speed: u64,
+    pub done: u64,
+    /// 0 : taille inconnue.
+    pub total: u64,
+    pub paused: bool,
+    pub finished: bool,
+    pub error: bool,
 }
 
 static CMDQ: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());

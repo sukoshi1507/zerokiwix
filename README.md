@@ -9,6 +9,13 @@ Lanceur et gestionnaire **Kiwix** autonome pour **Cardputer Zero / Raspberry Pi 
 - **Aide en démo façon demoscene** (touche `H`) avec musique : scènes
   enchaînées en rythme, touches et mode d'emploi dans les quatre langues ;
   `Z`/`C` changent de scène, `M` coupe le son, `Échap` ferme.
+- **Les téléchargements continuent application fermée** : un processus
+  temporaire par fichier (unité `systemd` utilisateur, aucun service
+  permanent), 4 à la fois. Les fichiers incomplets sont relistés au
+  démarrage : `Entrée` met en pause ou reprend, `D` deux fois efface.
+- **Le serveur répond aussi quand on quitte l'écran de Zerokiwix** :
+  `kiwix-serve` tourne dans une unité `systemd` temporaire, arrêtée par
+  « Arrêter » ou en quittant l'application.
 - **Page des téléchargements en 3D** : cubes qui rebondissent en rythme sur un
   champ d'étoiles, musique chiptune originale (`M` coupe le son).
 - UI **LVGL 9** pilotée **100 % au clavier** (alias `Z`/`C`, `F`/`X`, `;`/`.`
@@ -56,6 +63,7 @@ zerokiwix/
     │   └── keyboard.rs       # thread evdev → codes LVGL + alias clavier
     ├── catalog/opds.rs       # parseur OPDS streaming (quick-xml)
     ├── download/manager.rs   # streaming reqwest + reprise Range (blocs 32 Ko)
+    ├── download/jobs.rs      # processus détachés, fichiers de suivi, liste
     ├── library/              # scan local des .zim
     ├── server/               # supervision kiwix-serve (tokio::process)
     └── system/               # meminfo, nmcli, point d'accès (NM shared), ip, poweroff

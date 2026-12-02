@@ -77,7 +77,7 @@ const CAT_PREV: usize = CAT_FIRST + CAT_ROWS;
 const CAT_NEXT: usize = CAT_PREV + 1;
 const CAT_NAV: usize = 3;
 /// Slots de téléchargement.
-const DL_SLOTS: usize = 4;
+const DL_SLOTS: usize = crate::download::jobs::MAX_LISTED;
 /// Réseaux Wi-Fi affichés.
 const WIFI_ROWS: usize = 4;
 /// Lignes de l'écran Système : scan, Wi-Fi, point d'accès, Éteindre.
@@ -735,17 +735,8 @@ struct PwUi {
     rows: Vec<Row>,
 }
 
-/// Avancement d'un téléchargement, copié depuis [`state::UiMsg::Download`].
-#[derive(Clone)]
-struct DlState {
-    name: String,
-    percent: u8,
-    speed: u64,
-    total: u64,
-    paused: bool,
-    finished: bool,
-    error: bool,
-}
+/// Une ligne de la liste, telle que publiée par le backend.
+type DlState = state::DlInfo;
 
 /// Texte et couleur de l'état d'un téléchargement.
 fn dl_status(d: &DlState) -> (String, u32) {
@@ -753,6 +744,8 @@ fn dl_status(d: &DlState) -> (String, u32) {
         (i18n::dl_error().to_string(), theme::ERROR)
     } else if d.finished {
         (i18n::dl_done(&human_size(d.total)), theme::OK)
+    } else if d.paused && d.total == 0 {
+        (i18n::dl_paused_size(&human_size(d.done)), theme::WARN)
     } else if d.paused {
         (i18n::dl_paused(d.percent), theme::WARN)
     } else {
@@ -769,7 +762,6 @@ fn dl_view(ui: &Ui) -> dlshow::View {
     };
     let Ok(slots) = ui.slots.lock() else { return view };
     for (i, d) in slots.iter().enumerate().take(DL_SLOTS) {
-        let Some(d) = d else { continue };
         if i == selected {
             view.selected = view.items.len();
         }
@@ -811,8 +803,8 @@ struct Ui {
     stack: Mutex<Vec<Screen>>,
     /// Dernière ligne focalisée de chaque écran (index dans [`Ui::rows_of`]).
     selections: Mutex<[usize; i18n::SCREEN_COUNT]>,
-    /// État des 4 slots de téléchargement (None = slot libre).
-    slots: Mutex<Vec<Option<DlState>>>,
+    /// La liste des téléchargements.
+    slots: Mutex<Vec<DlState>>,
     log: Mutex<String>,
 }
 
@@ -1072,7 +1064,6 @@ fn build_home(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<HomeUi> {
         rows.push(make_row(lv, page, "", None, i as u32, on_home, false)?);
     }
     set_static(lv, rows[1].name, || i18n::home_download().to_string());
-    set_static(lv, rows[2].name, || i18n::home_downloads().to_string());
     set_static(lv, rows[3].name, || i18n::home_server().to_string());
     set_static(lv, rows[4].name, || i18n::home_system().to_string());
     set_static(lv, rows[5].name, || i18n::help_title().to_string());
@@ -1170,9 +1161,9 @@ fn build_downloads(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<DlUi> {
         // pause/reprend (§13.1). Pas de barre : aucun composant standard.
         rows.push(make_row(lv, page, "", Some(""), i as u32, on_pause, false)?);
     }
-    for r in &rows {
+    for (i, r) in rows.iter().enumerate() {
         if let Ok(o) = r.btn.get(lv) {
-            dlshow::watch_keys(o.as_ptr());
+            dlshow::watch_keys(o.as_ptr(), i as u32);
         }
     }
     if let Ok(mut l) = log.get_mut(lv) {
@@ -1429,7 +1420,7 @@ fn update_title(lv: &mut Lvgl, ui: &Ui) {
             let n = ui
                 .slots
                 .lock()
-                .map(|s| s.iter().filter(|d| d.as_ref().is_some_and(|d| !d.finished && !d.error)).count())
+                .map(|s| s.iter().filter(|d| !(d.finished || d.error || d.paused)).count())
                 .unwrap_or(0);
             (i18n::dl_active(n), theme::DIM)
         }
@@ -1671,30 +1662,9 @@ pub fn refresh(lv: &mut Lvgl) {
     }
     for msg in msgs {
         match msg {
-            state::UiMsg::Download {
-                id,
-                name,
-                percent,
-                speed,
-                total,
-                paused,
-                finished,
-                error,
-                ..
-            } => {
+            state::UiMsg::Downloads(list) => {
                 if let Ok(mut slots) = ui.slots.lock() {
-                    while slots.len() <= id as usize {
-                        slots.push(None);
-                    }
-                    slots[id as usize] = Some(DlState {
-                        name,
-                        percent,
-                        speed,
-                        total,
-                        paused,
-                        finished,
-                        error,
-                    });
+                    *slots = list;
                 }
             }
             state::UiMsg::Log(s) => {
@@ -1777,10 +1747,14 @@ fn render(lv: &mut Lvgl, ui: &Ui) {
     set_hidden(lv, ui.cat.rows[CAT_PREV].btn, page == 0);
     set_hidden(lv, ui.cat.rows[CAT_NEXT].btn, cat.len() < CAT_ROWS);
 
-    // --- Téléchargements : 4 slots, ligne 0 toujours visible -------------
+    // --- Accueil : les téléchargements à finir se voient dès le démarrage ----
+    let pending = slots.iter().filter(|d| !d.finished).count();
+    label_text(lv, ui.home.rows[2].name, &i18n::home_downloads_count(pending));
+
+    // --- Téléchargements : ligne 0 toujours visible -------------------------
     for i in 0..DL_SLOTS {
         let r = &ui.dl.rows[i];
-        match slots.get(i).and_then(|s| s.as_ref()) {
+        match slots.get(i) {
             None if i == 0 => {
                 // Garde le groupe navigable sur un écran vide (§13.1).
                 set_hidden(lv, r.btn, false);
