@@ -1,0 +1,16 @@
+# Changelog
+
+## 1.0.0 (2026-12-02)
+
+- Colour code of the ZeroStack family (red frame, yellow corners) and a home
+  screen made of icon tiles, navigated in all four directions.
+- Store listing: `app-builder.json` and screenshots.
+- Help text mentions the `Z`/`C` keys; the HTTP user agent carries the version.
+
+## 0.9.0 (2026-12-02)
+
+- First release: Kiwix catalog, resumable downloads that keep running after the
+  app is closed, local library, `kiwix-serve`, Wi-Fi scan, access point and
+  shutdown.
+- French, English, Japanese and Simplified Chinese.
+- Demoscene help screen and 3D download screen with chiptune music.

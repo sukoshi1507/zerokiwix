@@ -395,10 +395,10 @@ pub fn help_title() -> &'static str {
 /// navigation est écran par écran).
 pub fn help_body() -> &'static str {
     t([
-        "↑↓ ou F/X : déplacer\nEntrée : choisir\nÉchap : retour (Accueil : quitter)\nH : afficher / masquer cette aide",
-        "↑↓ or F/X : move\nEnter : select\nEsc : back (Home : quit)\nH : show / hide this help",
-        "↑↓ または F/X：移動\nEnter：決定\nEsc：戻る（ホームでは終了）\nH：ヘルプの表示 / 非表示",
-        "↑↓ 或 F/X：移动\nEnter：选择\nEsc：返回（主页：退出）\nH：显示 / 隐藏帮助",
+        "F/X, Z/C : déplacer\nEntrée : choisir\nÉchap : retour (Accueil : quitter)\nH : afficher / masquer cette aide",
+        "F/X, Z/C : move\nEnter : select\nEsc : back (Home : quit)\nH : show / hide this help",
+        "F/X、Z/C：移動\nEnter：決定\nEsc：戻る（ホームでは終了）\nH：ヘルプの表示 / 非表示",
+        "F/X、Z/C：移动\nEnter：选择\nEsc：返回（主页：退出）\nH：显示 / 隐藏帮助",
     ])
 }
 

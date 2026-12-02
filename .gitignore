@@ -2,3 +2,7 @@
 /dist
 /.mimocode
 *.deb
+# Vidéos de démonstration (jointes à la release ou à la PR du store)
+*.MOV
+*.mov
+*.mp4

@@ -260,17 +260,38 @@ fn seed(lang: u8) {
     }
     state::PAGE.store(0, Ordering::Relaxed);
 
+    // Les noms suivent la langue : les captures anglaises ne montrent pas de
+    // données françaises (les autres langues partagent le jeu anglais).
+    let fr = lang == 0;
+    let code = if fr { "fr" } else { "en" };
+    let name = |stem: &str, end: &str| format!("{stem}_{code}{end}");
+    let wikipedia = name("wikipedia", "_all_maxi");
+    let wiktionary = name("wiktionary", "_2025-01");
+    let gutenberg = name("gutenberg", "");
+
     if let Ok(mut lib) = state::LIBRARY.lock() {
         *lib = vec![
-            zim("wikipedia_fr_all_maxi", 82_300_000, true),
-            zim("wiktionary_fr_2025-01", 1_240_000_000, true),
-            zim("gutenberg_fr", 68_400_000, false),
-            zim("wikibooks_fr", 15_400_000, false),
+            zim(&wikipedia, 82_300_000, true),
+            zim(&wiktionary, 1_240_000_000, true),
+            zim(&gutenberg, 68_400_000, false),
+            zim(&name("wikibooks", ""), 15_400_000, false),
         ];
     }
 
     if let Ok(mut cat) = state::CATALOG.lock() {
-        let items: [(&str, &str); 10] = [
+        let english: [(&str, &str); 10] = [
+            ("Wikipedia — no pictures", "eng"),
+            ("Wiktionary", "eng"),
+            ("Wikibooks", "eng"),
+            ("Project Gutenberg", "eng"),
+            ("Wikiversity", "eng"),
+            ("wikiHow (pictures)", "eng"),
+            ("OpenStreetMap Wiki", "eng"),
+            ("Stack Exchange — Super User", "eng"),
+            ("Wikinews", "eng"),
+            ("Vikidia", "eng"),
+        ];
+        let french: [(&str, &str); 10] = [
             ("Wikipedia FR — sans images", "fra"),
             ("Wictionnaire FR", "fra"),
             ("Wikilivres FR", "fra"),
@@ -282,6 +303,7 @@ fn seed(lang: u8) {
             ("Wikinews FR", "fra"),
             ("Wikijunior FR", "fra"),
         ];
+        let items = if fr { french } else { english };
         *cat = items
             .iter()
             .enumerate()
@@ -307,7 +329,7 @@ fn seed(lang: u8) {
     // Messages de démo : état des slots de téléchargement + journal.
     state::push_msg(UiMsg::Downloads(vec![
         state::DlInfo {
-            name: "wikipedia_fr_all_maxi".into(),
+            name: wikipedia.clone(),
             percent: 42,
             speed: 512 * 1024,
             done: 34_500_000,
@@ -317,7 +339,7 @@ fn seed(lang: u8) {
             error: false,
         },
         state::DlInfo {
-            name: "wiktionary_fr_2025-01".into(),
+            name: wiktionary,
             percent: 17,
             speed: 0,
             done: 210_000_000,
@@ -327,7 +349,7 @@ fn seed(lang: u8) {
             error: false,
         },
         state::DlInfo {
-            name: "gutenberg_fr".into(),
+            name: gutenberg,
             percent: 100,
             speed: 0,
             done: 68_400_000,
@@ -337,7 +359,7 @@ fn seed(lang: u8) {
             error: false,
         },
     ]));
-    state::push_msg(UiMsg::Log("wikipedia_fr_all_maxi — 42 %".into()));
+    state::push_msg(UiMsg::Log(format!("{wikipedia} — 42 %")));
 }
 
 // ---------------------------------------------------------------------------

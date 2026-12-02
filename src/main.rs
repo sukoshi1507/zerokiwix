@@ -172,3 +172,14 @@ async fn run() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(ms as u64)).await;
     }
 }
+
+#[cfg(test)]
+mod store_tests {
+    /// La fiche du store et le paquet doivent porter la même version.
+    #[test]
+    fn store_manifest_has_the_crate_version() {
+        let manifest = include_str!("../app-builder.json");
+        let wanted = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+        assert!(manifest.contains(&wanted), "app-builder.json : attendu {wanted}");
+    }
+}

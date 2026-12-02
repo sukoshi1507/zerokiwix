@@ -51,7 +51,7 @@ Sur le Cardputer Zero (Debian ARM64, Gh0st OS avec APPLaunch) :
 3. Installez-le avec ses dépendances :
 
 ```sh
-sudo apt install ./Zerokiwix_0.9.0_rev1_arm64.deb
+sudo apt install ./Zerokiwix_1.0.0_rev1_arm64.deb
 ```
 
 Zerokiwix apparaît alors dans le lanceur.
@@ -220,6 +220,11 @@ Le moteur 3D, les effets et le synthétiseur viennent de la crate commune
 `coordination.md` est le journal du projet : choix techniques, règles de la
 famille, pièges connus et ce qui a été vérifié sur l'appareil.
 
+## Publication sur le store
+
+La préparation (fiche, captures, vidéo, procédure) est dans
+[`docs/store.md`](docs/store.md).
+
 ## Arborescence
 
 ```
@@ -228,7 +233,9 @@ zerokiwix/
 ├── .cargo/config.toml        # configuration LVGL et éditeur de liens ARM
 ├── lv_conf/lv_conf.h         # options de LVGL
 ├── coordination.md           # journal et règles du projet
-├── docs/ecrans.png           # captures du mode démo
+├── app-builder.json          # fiche du CardputerZero AppStore
+├── screenshots/              # captures 320×170 (tools/screenshots.sh)
+├── docs/                     # planche d'écrans, préparation du store
 ├── packaging/                # build-deb.sh, icône
 ├── tools/make_logo.py        # logo de la famille
 └── src/
@@ -274,7 +281,7 @@ zerokiwix/
 - La saisie en japonais ou en chinois n'est pas prise en charge.
 - Quelques détails techniques d'erreur restent en français.
 - Les téléchargements ne reprennent pas seuls après un redémarrage.
-- Version 0.9 : testée sur un seul appareil.
+- Testé sur un seul appareil.
 
 ## Licence
 

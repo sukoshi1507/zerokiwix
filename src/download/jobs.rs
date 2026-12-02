@@ -174,7 +174,7 @@ pub fn spawn_worker(dest: &Path) -> io::Result<()> {
 pub async fn work(dest: &Path) -> Result<()> {
     let Some(_lock) = acquire(dest).context("verrou")? else { return Ok(()) };
     let job = read_job(dest).context("fiche de téléchargement absente")?;
-    let http = reqwest::Client::builder().user_agent("zerokiwix/0.1").build()?;
+    let http = reqwest::Client::builder().user_agent(concat!("zerokiwix/", env!("CARGO_PKG_VERSION"))).build()?;
     let mut dl = Download::new(job.url, dest);
     dl.expected = job.size;
     let prog = std::sync::Arc::clone(&dl.progress);

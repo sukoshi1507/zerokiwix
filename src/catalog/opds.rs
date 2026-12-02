@@ -45,7 +45,7 @@ pub struct OpdsClient {
 impl OpdsClient {
     pub fn new(base: impl Into<String>) -> Result<Self> {
         let http = reqwest::Client::builder()
-            .user_agent("zerokiwix/0.1")
+            .user_agent(concat!("zerokiwix/", env!("CARGO_PKG_VERSION")))
             .build()?;
         Ok(Self { http, base: base.into() })
     }
