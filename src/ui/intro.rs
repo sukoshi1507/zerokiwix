@@ -51,7 +51,7 @@ fn paint<S: Surface>(c: &mut S, tunnel: &Tunnel, t: f32) {
         }
         S_TUNNEL => {
             tunnel.draw(c, t, 0.9);
-            panel(c, 12, 14, W - 24, 112, theme::SHOW_CYAN);
+            panel(c, 12, 14, W - 24, 112, theme::ACCENT);
         }
         _ => {
             background(c, t, 0.12, kick);
@@ -85,7 +85,7 @@ fn texts(t: f32, url: &str, advance: &dyn Fn(&str) -> i32) -> Vec<Txt> {
             shadowed(&mut out, i18n::intro_tagline(), 108, Face::Body, theme::TEXT);
         }
         S_STEPS => {
-            shadowed(&mut out, i18n::intro_how(), 20, Face::Body, theme::SHOW_CYAN);
+            shadowed(&mut out, i18n::intro_how(), 20, Face::Body, theme::CREAM);
             for (i, line) in i18n::intro_steps().lines().enumerate() {
                 shadowed(&mut out, line, 44 + i as i32 * 17, Face::Row, theme::TEXT);
             }
@@ -93,7 +93,7 @@ fn texts(t: f32, url: &str, advance: &dyn Fn(&str) -> i32) -> Vec<Txt> {
         }
         _ => {
             shadowed(&mut out, i18n::intro_thanks(), 18, Face::Body, theme::TEXT);
-            shadowed(&mut out, "ZeroStack", 36, Face::Big, theme::SHOW_CYAN);
+            shadowed(&mut out, "ZeroStack", 36, Face::Big, theme::PRIMARY);
         }
     }
     // Le texte défilant ondulant, présent dans toutes les scènes.

@@ -97,7 +97,7 @@ servir. Dans un champ de saisie, toutes les lettres redeviennent des lettres.
 
 | Écran | Particularités |
 |---|---|
-| **Accueil** | le nombre de téléchargements à finir est affiché |
+| **Accueil** | six tuiles à icônes : `Z`/`C` et `F`/`X` s'y déplacent dans les quatre sens ; sous chaque tuile, l'essentiel (fichiers, téléchargements à finir, serveur, mémoire) |
 | **Bibliothèque** | `Entrée` coche un fichier ; « Rafraîchir » relit le dossier |
 | **Recherche / Catalogue** | langue en première ligne ; « Précédent » et « Suivant » en bas |
 | **Téléchargements** | `Entrée` pause ou reprise ; `D` **deux fois** efface un fichier incomplet (sur une ligne terminée, la retire seulement) ; `M` son. Le cube rebondit quand ça télécharge, se pose en pause, passe au vert à la fin |

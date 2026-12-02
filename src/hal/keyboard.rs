@@ -51,6 +51,10 @@ pub static KEYPAD_CELL: IndevCell<KeypadReader> = IndevCell::new();
 /// Z C F X `;` `.` sont de simples caractères à saisir (§10.4).
 pub static TEXT_MODE: AtomicBool = AtomicBool::new(false);
 
+/// Vrai quand l'écran est une grille (accueil) : haut et bas sont alors des
+/// directions envoyées à la tuile, et non plus « précédent » et « suivant ».
+pub static GRID_MODE: AtomicBool = AtomicBool::new(false);
+
 /// Demande d'aide (touche `H`) : posée ici, consommée par `ui::refresh`
 /// **sous le token LVGL** — cette thread ne touche jamais à LVGL.
 pub static HELP: AtomicBool = AtomicBool::new(false);
@@ -79,7 +83,23 @@ pub fn set_text_mode(on: bool) {
 /// Les vraies flèches restent valables en plus, et **tout** ceci est
 /// neutralisé dès qu'un champ de texte a le focus.
 fn map_key(code: KeyCode) -> Option<u32> {
-    map_key_in(code, TEXT_MODE.load(Ordering::Relaxed))
+    let text = TEXT_MODE.load(Ordering::Relaxed);
+    if !text && GRID_MODE.load(Ordering::Relaxed) {
+        if let Some(k) = map_vertical(code) {
+            return Some(k);
+        }
+    }
+    map_key_in(code, text)
+}
+
+/// Haut et bas sur une grille.
+fn map_vertical(code: KeyCode) -> Option<u32> {
+    use lvgl_rust::sys::*;
+    match code {
+        KeyCode::KEY_F | KeyCode::KEY_SEMICOLON | KeyCode::KEY_UP => Some(lv_key_t_LV_KEY_UP),
+        KeyCode::KEY_X | KeyCode::KEY_DOT | KeyCode::KEY_DOWN => Some(lv_key_t_LV_KEY_DOWN),
+        _ => None,
+    }
 }
 
 /// [`map_key`] avec l'état « champ de texte » passé en argument — testeable
@@ -267,5 +287,14 @@ mod tests {
         assert_eq!(map_key_in(KeyCode::KEY_BACKSPACE, false), Some(lv_key_t_LV_KEY_BACKSPACE));
         assert_eq!(map_key_in(KeyCode::KEY_A, false), Some(b'a' as u32));
         assert_eq!(map_key_in(KeyCode::KEY_CAPSLOCK, false), None);
+    }
+
+    #[test]
+    fn grid_turns_previous_and_next_into_up_and_down() {
+        use lvgl_rust::sys::*;
+        assert_eq!(map_vertical(KeyCode::KEY_F), Some(lv_key_t_LV_KEY_UP));
+        assert_eq!(map_vertical(KeyCode::KEY_DOT), Some(lv_key_t_LV_KEY_DOWN));
+        assert_eq!(map_vertical(KeyCode::KEY_Z), None);
+        assert_eq!(map_vertical(KeyCode::KEY_TAB), None);
     }
 }

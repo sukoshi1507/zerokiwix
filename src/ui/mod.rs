@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use lvgl_rust::color;
-use lvgl_rust::enums::{EventCode, LabelLongMode, Part, TextAlign};
+use lvgl_rust::enums::{EventCode, FlexAlign, LabelLongMode, Part, TextAlign};
 use lvgl_rust::functions::pct;
 use lvgl_rust::widgets::{Button, Label, TextArea};
 use lvgl_rust::{Event, Group, Handle, Lvgl, Obj, ObjMut, Widget, WidgetExt, sys};
@@ -52,9 +52,12 @@ use crate::state::{
     WIFI_NETS,
 };
 use crate::sudo;
+use icons::{Icon, Sprite};
 
 mod font;
 mod dlshow;
+mod home;
+mod icons;
 mod intro;
 mod stage;
 mod theme;
@@ -401,6 +404,69 @@ fn scroll_on_focus(lv: &Lvgl, h: Handle<Obj>) {
         // SAFETY : objet vivant (vérifié ci-dessus).
         unsafe { sys::lv_obj_set_scroll_on_focus(o.as_ptr(), true) };
     }
+}
+
+/// Icône d'un écran, reprise dans la barre de titre.
+fn screen_icon(s: Screen) -> Icon {
+    match s {
+        Screen::Home => Icon::Book,
+        Screen::Library => Icon::Library,
+        Screen::Search | Screen::Catalog => Icon::Globe,
+        Screen::Downloads => Icon::Download,
+        Screen::Server => Icon::Server,
+        Screen::System => Icon::Gear,
+    }
+}
+
+/// Glisse une icône entre le marqueur et le libellé d'une ligne.
+fn row_icon(lv: &mut Lvgl, r: &Row, icon: Icon) {
+    let Ok(b) = r.btn.get(lv) else { return };
+    // SAFETY : bouton vivant, sous le token.
+    unsafe {
+        let sprite = Sprite::new(b.as_ptr(), icon, 1);
+        sys::lv_obj_move_to_index(sprite.ptr(), 1);
+        sys::lv_obj_set_style_margin_right(sprite.ptr(), 4, 0);
+    }
+}
+
+/// Une tuile de l'accueil : icône, nom, et une information en dessous.
+fn make_tile(lv: &mut Lvgl, page: &Handle<Obj>, i: usize, icon: Icon) -> Result<Row> {
+    let btn = {
+        let mut p = gl(page.get_mut(lv))?;
+        mk_on!(&mut p, Button, EventCode::CLICKED, i as u32, on_home)
+    };
+    if let Ok(b) = btn.get(lv) {
+        gl(b.on_with(EventCode::CANCEL, (), on_back))?;
+    }
+    let (name, value) = {
+        let mut b = gl(btn.get_mut(lv))?;
+        theme::tile(&mut b);
+        let (x, y) = home::position(i);
+        b.set_pos(x, y);
+        b.set_size(home::TILE_W, home::TILE_H);
+        let name = mk!(&mut b, Label);
+        let value = mk!(&mut b, Label);
+        drop(b);
+        (name, value)
+    };
+    for (h, y) in [(name, 32), (value, 44)] {
+        if let Ok(mut l) = h.get_mut(lv) {
+            l.set_width(pct(100));
+            l.set_style_text_align(TextAlign::CENTER, Part::MAIN);
+            l.set_pos(0, y);
+        }
+        set_font(lv, h, font::small());
+        label_text(lv, h, "");
+    }
+    if let Ok(b) = btn.get(lv) {
+        // SAFETY : bouton vivant, sous le token.
+        unsafe {
+            let sprite = Sprite::new(b.as_ptr(), icon, 2);
+            sys::lv_obj_set_pos(sprite.ptr(), (home::TILE_W - 4 - 32) / 2, 1);
+            home::watch_keys(b.as_ptr(), i);
+        }
+    }
+    Ok(Row { btn: btn.upcast(), marker: None, check: None, name, value: Some(value) })
 }
 
 // ---------------------------------------------------------------------------
@@ -786,6 +852,7 @@ fn dl_view(ui: &Ui) -> dlshow::View {
 }
 
 struct Ui {
+    title_icon: Sprite,
     title_name: Handle<Label>,
     title_info: Handle<Label>,
     pills: Vec<(Handle<Label>, Handle<Label>)>,
@@ -923,22 +990,28 @@ pub fn build(lv: &mut Lvgl) -> Result<()> {
     crate::zlog!("[zk] build: barre+contenu+pastilles posés");
 
     // Barre de titre : point primaire, nom à gauche, info à droite.
-    let (dot, name, info) = {
+    let (name, info) = {
         let mut b = gl(bar.get_mut(lv))?;
-        let dot = mk!(&mut b, Label);
         let name = mk!(&mut b, Label);
         let info = mk!(&mut b, Label);
         drop(b);
-        (dot, name, info)
+        (name, info)
     };
-    label_text(lv, dot, "●");
-    text_color(lv, dot, theme::PRIMARY);
-    set_font(lv, dot, font::small());
+    let title_icon = {
+        let b = gl(bar.get(lv))?;
+        // SAFETY : barre vivante, sous le token.
+        unsafe {
+            let sprite = Sprite::new(b.as_ptr(), Icon::Book, 1);
+            sys::lv_obj_move_to_index(sprite.ptr(), 0);
+            sys::lv_obj_set_style_margin_right(sprite.ptr(), 4, 0);
+            sprite
+        }
+    };
     if let Ok(mut l) = name.get_mut(lv) {
         l.set_flex_grow(1);
     }
-    text_color(lv, name, theme::PRIMARY);
-    text_color(lv, info, theme::DIM);
+    text_color(lv, name, theme::TEXT);
+    text_color(lv, info, theme::PRIMARY);
     set_font(lv, info, font::small());
     crate::zlog!("[zk] build: titres posés");
 
@@ -1008,9 +1081,24 @@ pub fn build(lv: &mut Lvgl) -> Result<()> {
     // contenu (ordre des enfants = ordre de rendu). Le mot de passe vient
     // en dernier : il passe au-dessus de la confirmation (§10.5).
     let mut scr = lv.screen_active_mut().ok_or_else(|| anyhow!("aucun écran actif"))?;
+    // Le cadre rouge et ses coins, sous les surcouches.
+    let frame = gl(gl(Obj::create(&mut scr))?.handle())?;
+    let mut corners = Vec::with_capacity(4);
+    for _ in 0..4 {
+        corners.push(gl(gl(Obj::create(&mut scr))?.handle())?);
+    }
     let confirm_root = theme::panel(&mut scr)?;
     let pw_root = theme::panel(&mut scr)?;
     drop(scr);
+    if let Ok(mut o) = frame.get_mut(lv) {
+        theme::style_frame(&mut o);
+    }
+    let (right, bottom) = (theme::SCREEN_W - theme::CORNER, theme::SCREEN_H - theme::CORNER);
+    for (h, (x, y)) in corners.iter().zip([(0, 0), (right, 0), (0, bottom), (right, bottom)]) {
+        if let Ok(mut o) = h.get_mut(lv) {
+            theme::style_corner(&mut o, x, y);
+        }
+    }
     if let Ok(mut p) = confirm_root.get_mut(lv) {
         theme::style_panel(&mut p);
     }
@@ -1024,6 +1112,7 @@ pub fn build(lv: &mut Lvgl) -> Result<()> {
     crate::zlog!("[zk] build: surcouches OK");
 
     let _ = UI.set(Ui {
+        title_icon,
         title_name: name,
         title_info: info,
         pills,
@@ -1056,19 +1145,29 @@ pub fn build(lv: &mut Lvgl) -> Result<()> {
 fn build_home(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<HomeUi> {
     let mut p = gl(page.get_mut(lv))?;
     theme::page(&mut p);
-    drop(p);
+    // Les tuiles sont placées à la main, pas en colonne.
+    if let Ok(o) = page.get(lv) {
+        // SAFETY : page vivante, sous le token.
+        unsafe { sys::lv_obj_set_layout(o.as_ptr(), sys::lv_layout_t_LV_LAYOUT_NONE) };
+    }
 
     // Menu d'accueil (§13.1) : jamais « Éteindre » (testé dans `i18n`).
+    const ICONS: [Icon; HOME_ROWS] = [
+        Icon::Library, Icon::Globe, Icon::Download, Icon::Server, Icon::Gear, Icon::Help,
+    ];
     let mut rows = Vec::with_capacity(HOME_ROWS);
-    for i in 0..HOME_ROWS {
-        rows.push(make_row(lv, page, "", None, i as u32, on_home, false)?);
+    for (i, icon) in ICONS.into_iter().enumerate() {
+        rows.push(make_tile(lv, page, i, icon)?);
     }
+    set_static(lv, rows[0].name, || i18n::screen_title(i18n::S_LIBRARY).to_string());
     set_static(lv, rows[1].name, || i18n::home_download().to_string());
+    set_static(lv, rows[2].name, || i18n::home_downloads().to_string());
     set_static(lv, rows[3].name, || i18n::home_server().to_string());
     set_static(lv, rows[4].name, || i18n::home_system().to_string());
     set_static(lv, rows[5].name, || i18n::help_title().to_string());
-    // La ligne 0 porte le compteur : réécrite à chaque render.
-    label_text(lv, rows[0].name, &i18n::home_library(0));
+    if let Some(v) = rows[5].value {
+        label_text(lv, v, "H");
+    }
     Ok(HomeUi { rows })
 }
 
@@ -1093,6 +1192,9 @@ fn build_library(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<LibUi> {
     text_color(lv, empty, theme::DIM);
     set_static(lv, empty, || i18n::lib_empty().to_string());
     set_static(lv, rows[LIB_ROWS].name, || i18n::refresh_btn().to_string());
+    for (i, r) in rows.iter().enumerate() {
+        row_icon(lv, r, if i < LIB_ROWS { Icon::Book } else { Icon::Refresh });
+    }
     Ok(LibUi { rows, empty })
 }
 
@@ -1123,6 +1225,16 @@ fn build_search(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<SearchUi> {
         ta.set_width(pct(100));
     }
     scroll_on_focus(lv, field.upcast());
+    if let Ok(o) = page.get(lv) {
+        // SAFETY : page vivante, sous le token.
+        unsafe {
+            let globe = Sprite::new(o.as_ptr(), Icon::Globe, 4);
+            sys::lv_obj_set_style_margin_top(globe.ptr(), 16, 0);
+        }
+    }
+    if let Ok(mut p) = page.get_mut(lv) {
+        p.set_flex_align(FlexAlign::START, FlexAlign::CENTER, FlexAlign::CENTER);
+    }
     Ok(SearchUi { field })
 }
 
@@ -1146,6 +1258,10 @@ fn build_catalog(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<CatUi> {
     set_static(lv, next.name, || i18n::next_btn().to_string());
     rows.push(prev);
     rows.push(next);
+    row_icon(lv, &rows[CAT_LANG], Icon::Globe);
+    for r in &rows[CAT_FIRST..CAT_PREV] {
+        row_icon(lv, r, Icon::Book);
+    }
     Ok(CatUi { rows })
 }
 
@@ -1190,6 +1306,7 @@ fn build_server(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<ServerUi> {
         set_font(lv, h, font::row());
     }
     text_color(lv, url, theme::DIM);
+    row_icon(lv, &toggle, Icon::Server);
     Ok(ServerUi { state, url, rows: vec![toggle] })
 }
 
@@ -1222,6 +1339,15 @@ fn build_system(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<SysUi> {
     set_static(lv, rows[SYS_HOTSPOT].name, || i18n::hotspot_btn().to_string());
     // « Éteindre » : dernière ligne, jamais sur l'Accueil (§13.1).
     set_static(lv, rows[SYS_OFF].name, || i18n::poweroff_btn().to_string());
+    for (i, r) in rows.iter().enumerate() {
+        let icon = match i {
+            0 => Icon::Refresh,
+            SYS_HOTSPOT => Icon::Hotspot,
+            SYS_OFF => Icon::Power,
+            _ => Icon::Wifi,
+        };
+        row_icon(lv, r, icon);
+    }
     Ok(SysUi { info, log, rows })
 }
 
@@ -1397,24 +1523,31 @@ pub fn goto_screen_idx(lv: &mut Lvgl, idx: u32) {
 fn update_title(lv: &mut Lvgl, ui: &Ui) {
     let s = ui.current_screen();
     label_text(lv, ui.title_name, i18n::screen_title(s.idx()));
+    // SAFETY : canevas de la barre de titre, vivant, sous le token.
+    unsafe { ui.title_icon.set(screen_icon(s)) };
+    // Sur la grille, les quatre directions servent.
+    if let Some((k, _)) = ui.pills.first() {
+        let key = if s == Screen::Home { "Z/C F/X" } else { i18n::pill_key(0) };
+        label_text(lv, *k, key);
+    }
 
     let ip = IP.lock().map(|g| g.clone()).unwrap_or_default();
     let ip_disp = if ip.is_empty() { "—" } else { ip.as_str() };
     let mem = MEM_KB.load(Ordering::Relaxed) / 1024;
     let (info, color) = match s {
-        Screen::Home => (i18n::status(ip_disp, mem), theme::DIM),
+        Screen::Home => (i18n::status(ip_disp, mem), theme::PRIMARY),
         Screen::Library => {
             let n = LIBRARY.lock().map(|g| g.len()).unwrap_or(0);
-            (i18n::count_files(n), theme::DIM)
+            (i18n::count_files(n), theme::PRIMARY)
         }
         Screen::Search => {
             let q = LAST_QUERY.lock().map(|g| g.0.clone()).unwrap_or_default();
-            (if q.is_empty() { "—".to_string() } else { q }, theme::DIM)
+            (if q.is_empty() { "—".to_string() } else { q }, theme::PRIMARY)
         }
         Screen::Catalog => {
             let n = CATALOG.lock().map(|c| c.len()).unwrap_or(0);
             let page = PAGE.load(Ordering::Relaxed) as usize + 1;
-            (i18n::page_info(page, n), theme::DIM)
+            (i18n::page_info(page, n), theme::PRIMARY)
         }
         Screen::Downloads => {
             let n = ui
@@ -1422,13 +1555,13 @@ fn update_title(lv: &mut Lvgl, ui: &Ui) {
                 .lock()
                 .map(|s| s.iter().filter(|d| !(d.finished || d.error || d.paused)).count())
                 .unwrap_or(0);
-            (i18n::dl_active(n), theme::DIM)
+            (i18n::dl_active(n), theme::PRIMARY)
         }
         Screen::Server => {
             let on = SERVER_RUNNING.load(Ordering::Relaxed);
             (i18n::server(on).to_string(), if on { theme::OK } else { theme::DIM })
         }
-        Screen::System => (ip_disp.to_string(), theme::DIM),
+        Screen::System => (ip_disp.to_string(), theme::PRIMARY),
     };
     label_text(lv, ui.title_info, &info);
     text_color(lv, ui.title_info, color);
@@ -1481,6 +1614,10 @@ fn rebuild_group(lv: &mut Lvgl, ui: &Ui) {
         }
     }
 
+    keyboard::GRID_MODE.store(
+        !overlay && ui.current_screen() == Screen::Home,
+        Ordering::Relaxed,
+    );
     ignore_held_key();
     let _ = g.remove_all(lv);
     let mut ptrs: Vec<*mut sys::lv_obj_t> = Vec::with_capacity(objs.len());
@@ -1705,8 +1842,20 @@ fn render(lv: &mut Lvgl, ui: &Ui) {
     let ip_disp = if ip.is_empty() { "—" } else { ip.as_str() };
     let page = PAGE.load(Ordering::Relaxed) as usize;
 
-    // --- Accueil : la première ligne porte le compteur --------------------
-    label_text(lv, ui.home.rows[0].name, &i18n::home_library(lib.len()));
+    // --- Accueil : sous chaque tuile, l'essentiel de son écran -------------
+    let pending = slots.iter().filter(|d| !d.finished).count();
+    let tiles = [
+        (0, i18n::count_files(lib.len()), theme::PRIMARY),
+        (2, i18n::home_pending(pending), theme::WARN),
+        (3, i18n::onoff(running).to_string(), if running { theme::OK } else { theme::DIM }),
+        (4, i18n::memory(mem), theme::DIM),
+    ];
+    for (i, text, c) in tiles {
+        if let Some(v) = ui.home.rows[i].value {
+            label_text(lv, v, &text);
+            text_color(lv, v, c);
+        }
+    }
 
     // --- Bibliothèque : nom + taille, ✓ si servi par le serveur -----------
     set_hidden(lv, ui.lib.empty, !lib.is_empty());
@@ -1746,10 +1895,6 @@ fn render(lv: &mut Lvgl, ui: &Ui) {
     // dernière (page complète) : une ligne masquée est ignorée (règle 7).
     set_hidden(lv, ui.cat.rows[CAT_PREV].btn, page == 0);
     set_hidden(lv, ui.cat.rows[CAT_NEXT].btn, cat.len() < CAT_ROWS);
-
-    // --- Accueil : les téléchargements à finir se voient dès le démarrage ----
-    let pending = slots.iter().filter(|d| !d.finished).count();
-    label_text(lv, ui.home.rows[2].name, &i18n::home_downloads_count(pending));
 
     // --- Téléchargements : ligne 0 toujours visible -------------------------
     for i in 0..DL_SLOTS {

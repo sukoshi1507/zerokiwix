@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 
 use lvgl_rust::sys;
+use zerostack_cardputer3d::Surface;
 use zerostack_cardputer3d::chiptune::{self, Track};
 use zerostack_cardputer3d::Rgb;
 use zerostack_cardputer3d::player::Player;
@@ -127,7 +128,9 @@ impl Canvas {
         // SAFETY : tampon de W×H `u16` ; LVGL ne le lit que pendant le rendu,
         // qui se fait sur ce même fil, après notre retour.
         let pixels = unsafe { std::slice::from_raw_parts_mut(self.pixels as *mut u16, (W * H) as usize) };
-        paint(&mut Rgb565::new(pixels, W));
+        let mut surface = Rgb565::new(pixels, W);
+        paint(&mut surface);
+        screen_frame(&mut surface);
         let strings: Vec<CString> =
             texts.iter().map(|t| CString::new(t.s.replace('\0', "")).unwrap_or_default()).collect();
         // SAFETY : canevas vivant ; les descripteurs et les chaînes vivent
@@ -153,6 +156,18 @@ impl Canvas {
             sys::lv_canvas_finish_layer(self.ptr(), &mut layer);
             sys::lv_obj_invalidate(self.ptr());
         }
+    }
+}
+
+/// Le cadre des écrans ordinaires, redessiné par-dessus les démos.
+fn screen_frame<S: Surface>(c: &mut S) {
+    const EDGE: i32 = 2;
+    for (x, y, w, h) in [(0, 0, W, EDGE), (0, H - EDGE, W, EDGE), (0, 0, EDGE, H), (W - EDGE, 0, EDGE, H)] {
+        c.fill_rect(x, y, w, h, theme::ACCENT);
+    }
+    let n = theme::CORNER;
+    for (x, y) in [(0, 0), (W - n, 0), (0, H - n), (W - n, H - n)] {
+        c.fill_rect(x, y, n, n, theme::PRIMARY);
     }
 }
 

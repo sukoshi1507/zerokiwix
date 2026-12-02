@@ -92,16 +92,6 @@ pub fn screen_title(s: usize) -> &'static str {
 
 // --- Menu d'accueil --------------------------------------------------------
 
-/// Entrée « Ma bibliothèque (n) » du menu d'accueil.
-pub fn home_library(count: usize) -> String {
-    match lang() {
-        Lang::Fr => format!("Ma bibliothèque ({count})"),
-        Lang::En => format!("My library ({count})"),
-        Lang::Ja => format!("マイライブラリ（{count}）"),
-        Lang::Zh => format!("我的书库（{count}）"),
-    }
-}
-
 pub fn home_download() -> &'static str {
     t(["Télécharger", "Download", "ダウンロードする", "下载内容"])
 }
@@ -116,6 +106,27 @@ pub fn home_server() -> &'static str {
 
 pub fn home_system() -> &'static str {
     t(["Système", "System", "システム", "系统"])
+}
+
+/// Sous la tuile des téléchargements : ce qui reste à finir.
+pub fn home_pending(n: usize) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    match lang() {
+        Lang::Fr => format!("{n} à finir"),
+        Lang::En => format!("{n} unfinished"),
+        Lang::Ja => format!("未完了 {n}"),
+        Lang::Zh => format!("未完成 {n}"),
+    }
+}
+
+/// Mémoire libre, sous la tuile Système.
+pub fn memory(mb: u64) -> String {
+    match lang() {
+        Lang::Fr => format!("{mb} Mo"),
+        Lang::En | Lang::Ja | Lang::Zh => format!("{mb} MB"),
+    }
 }
 
 // --- Bandeau de pastilles (§13.1 règle 2) ----------------------------------
@@ -232,12 +243,6 @@ pub fn dl_paused(percent: u8) -> String {
 
 pub fn dl_paused_size(size: &str) -> String {
     format!("‖ {size}")
-}
-pub fn home_downloads_count(pending: usize) -> String {
-    match pending {
-        0 => home_downloads().to_string(),
-        n => format!("{} ({n})", home_downloads()),
-    }
 }
 pub fn list_full() -> &'static str {
     t([
@@ -690,7 +695,7 @@ pub(crate) mod tests {
             ] {
                 assert!(!s.is_empty(), "chaîne vide en {l:?}");
             }
-            assert!(!home_library(3).is_empty());
+            assert!(!home_pending(3).is_empty());
             assert!(!count_files(3).is_empty());
             assert!(!dl_active(2).is_empty());
             assert!(!status("10.0.0.1", 250).is_empty());
@@ -782,7 +787,6 @@ pub(crate) mod tests {
         for l in Lang::ALL {
             set(l);
             for s in [
-                home_library(4),
                 home_download().to_string(),
                 home_downloads().to_string(),
                 home_server().to_string(),
