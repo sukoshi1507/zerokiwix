@@ -29,31 +29,110 @@ pub fn lang() -> Lang {
     }
 }
 
-/// Nom de l'onglet `i` (0..4).
-pub fn tab(i: usize) -> &'static str {
-    match (lang(), i) {
-        (Lang::Fr, 0) => "Bibliothèque",
-        (Lang::Fr, 1) => "Catalogue",
-        (Lang::Fr, 2) => "Téléch.",
+/// Nombre d'écrans de l'application (§13.1 : un écran = un seul but).
+pub const SCREEN_COUNT: usize = 7;
+
+/// Identifiants d'écran (doivent suivre l'ordre de [`crate::ui::Screen`]).
+pub const S_HOME: usize = 0;
+pub const S_LIBRARY: usize = 1;
+pub const S_SEARCH: usize = 2;
+pub const S_CATALOG: usize = 3;
+pub const S_DOWNLOADS: usize = 4;
+pub const S_SERVER: usize = 5;
+pub const S_SYSTEM: usize = 6;
+
+/// Titre d'un écran (affiché à gauche dans la barre de titre, §13.1 règle 1).
+pub fn screen_title(s: usize) -> &'static str {
+    match (lang(), s) {
+        (Lang::Fr, S_HOME) => "Zerokiwix",
+        (Lang::Fr, S_LIBRARY) => "Bibliothèque",
+        (Lang::Fr, S_SEARCH) => "Recherche",
+        (Lang::Fr, S_CATALOG) => "Catalogue",
+        (Lang::Fr, S_DOWNLOADS) => "Téléchargements",
+        (Lang::Fr, S_SERVER) => "Serveur",
         (Lang::Fr, _) => "Système",
-        (Lang::En, 0) => "Library",
-        (Lang::En, 1) => "Catalogue",
-        (Lang::En, 2) => "Downl.",
+        (Lang::En, S_HOME) => "Zerokiwix",
+        (Lang::En, S_LIBRARY) => "Library",
+        (Lang::En, S_SEARCH) => "Search",
+        (Lang::En, S_CATALOG) => "Catalog",
+        (Lang::En, S_DOWNLOADS) => "Downloads",
+        (Lang::En, S_SERVER) => "Server",
         (Lang::En, _) => "System",
     }
 }
 
-/// Nombre d'onglets (à garder en cohérence avec [`tab`]).
-pub const TAB_COUNT: usize = 4;
+// --- Menu d'accueil --------------------------------------------------------
 
-// --- Bibliothèque ---------------------------------------------------------
-
-pub fn lib_title(count: usize) -> String {
+/// Entrée « Ma bibliothèque (n) » du menu d'accueil.
+pub fn home_library(count: usize) -> String {
     match lang() {
-        Lang::Fr => format!("Bibliothèque — {count} fichier(s)"),
-        Lang::En => format!("Library — {count} file(s)"),
+        Lang::Fr => format!("Ma bibliothèque ({count})"),
+        Lang::En => format!("My library ({count})"),
     }
 }
+
+pub fn home_download() -> &'static str {
+    match lang() {
+        Lang::Fr => "Télécharger",
+        Lang::En => "Download",
+    }
+}
+
+pub fn home_downloads() -> &'static str {
+    match lang() {
+        Lang::Fr => "Téléchargements",
+        Lang::En => "Downloads",
+    }
+}
+
+pub fn home_server() -> &'static str {
+    match lang() {
+        Lang::Fr => "Serveur",
+        Lang::En => "Server",
+    }
+}
+
+pub fn home_system() -> &'static str {
+    match lang() {
+        Lang::Fr => "Système",
+        Lang::En => "System",
+    }
+}
+
+// --- Bandeau de pastilles (§13.1 règle 2) ----------------------------------
+
+/// Nombre de pastilles de touches en bas d'écran.
+pub const PILL_COUNT: usize = 4;
+
+/// Raccourci encadré de la pastille `i` (`F/X`, `Entrée`…).
+pub fn pill_key(i: usize) -> &'static str {
+    match (lang(), i) {
+        (Lang::Fr, 0) => "F/X",
+        (Lang::Fr, 1) => "Entrée",
+        (Lang::Fr, 2) => "H",
+        (Lang::Fr, _) => "Échap",
+        (Lang::En, 0) => "F/X",
+        (Lang::En, 1) => "Enter",
+        (Lang::En, 2) => "H",
+        (Lang::En, _) => "Esc",
+    }
+}
+
+/// Mot en texte secondaire à droite du raccourci (`déplacer`, `choisir`…).
+pub fn pill_label(i: usize) -> &'static str {
+    match (lang(), i) {
+        (Lang::Fr, 0) => "déplacer",
+        (Lang::Fr, 1) => "choisir",
+        (Lang::Fr, 2) => "aide",
+        (Lang::Fr, _) => "retour",
+        (Lang::En, 0) => "move",
+        (Lang::En, 1) => "select",
+        (Lang::En, 2) => "help",
+        (Lang::En, _) => "back",
+    }
+}
+
+// --- Bibliothèque ---------------------------------------------------------
 
 pub fn lib_empty() -> &'static str {
     match lang() {
@@ -78,6 +157,24 @@ pub fn server(on: bool) -> &'static str {
     }
 }
 
+/// Libellé de la ligne qui bascule le serveur (§13.1 : écran Serveur).
+pub fn server_toggle(on: bool) -> &'static str {
+    match (lang(), on) {
+        (Lang::Fr, true) => "Arrêter le serveur",
+        (Lang::Fr, false) => "Démarrer le serveur",
+        (Lang::En, true) => "Stop server",
+        (Lang::En, false) => "Start server",
+    }
+}
+
+/// URL du serveur affichée sur l'écran Serveur (vide = hors ligne).
+pub fn server_url(ip: &str, port: u16) -> String {
+    if ip.is_empty() || ip == "—" {
+        return "—".to_string();
+    }
+    format!("http://{ip}:{port}")
+}
+
 pub fn status(ip: &str, mem_mb: u64) -> String {
     match lang() {
         Lang::Fr => format!("IP: {ip} — RAM: {mem_mb} Mo"),
@@ -91,13 +188,6 @@ pub fn search_hint() -> &'static str {
     match lang() {
         Lang::Fr => "Recherche…",
         Lang::En => "Search…",
-    }
-}
-
-pub fn search_btn() -> &'static str {
-    match lang() {
-        Lang::Fr => "Rechercher",
-        Lang::En => "Search",
     }
 }
 
@@ -153,8 +243,13 @@ pub fn dl_running(percent: u8, kbps: u64) -> String {
     }
 }
 
-pub fn dl_row(name: &str, status: &str) -> String {
-    format!("{name} — {status}")
+/// Aucun téléchargement en cours (ligne 0 de l'écran Téléchargements,
+/// visible pour que le groupe de focus reste navigable, §13.1).
+pub fn dl_empty() -> &'static str {
+    match lang() {
+        Lang::Fr => "Aucun téléchargement",
+        Lang::En => "No download",
+    }
 }
 
 // --- Système --------------------------------------------------------------
@@ -163,6 +258,27 @@ pub fn sys_info(mem_mb: u64, ip: &str) -> String {
     match lang() {
         Lang::Fr => format!("RAM: {mem_mb} Mo — IP: {ip}"),
         Lang::En => format!("RAM: {mem_mb} MB — IP: {ip}"),
+    }
+}
+
+/// Nombre de fichiers (information de la barre de titre).
+pub fn count_files(n: usize) -> String {
+    match lang() {
+        Lang::Fr => format!("{n} fichier(s)"),
+        Lang::En => format!("{n} file(s)"),
+    }
+}
+
+/// État bref ON/OFF (valeur à droite d'une ligne).
+pub fn onoff(on: bool) -> &'static str {
+    if on { "ON" } else { "OFF" }
+}
+
+/// Téléchargements en cours (information de la barre de titre).
+pub fn dl_active(n: usize) -> String {
+    match lang() {
+        Lang::Fr => format!("{n} en cours"),
+        Lang::En => format!("{n} running"),
     }
 }
 
@@ -209,15 +325,7 @@ pub fn wifi_row(ssid: &str, signal: u8) -> String {
     format!("{ssid} ({signal}%)")
 }
 
-// --- Bandeau d'aide et surcouches (§10.2) ---------------------------------
-
-/// Bandeau permanent en bas d'écran : les pastilles de touches.
-pub fn help_bar() -> &'static str {
-    match lang() {
-        Lang::Fr => "[Enter] valider   [Esc] retour   [H] aide",
-        Lang::En => "[Enter] select   [Esc] back   [H] help",
-    }
-}
+// --- Aide et surcouches (§10.2, §13.1) ------------------------------------
 
 pub fn help_title() -> &'static str {
     match lang() {
@@ -226,20 +334,20 @@ pub fn help_title() -> &'static str {
     }
 }
 
-/// Corps de l'aide : une ligne par touche, même chose dans les deux langues
-/// (les touches ne se traduisent pas).
+/// Corps de l'aide : une ligne par touche (§13.1 — plus d'onglets, la
+/// navigation est écran par écran).
 pub fn help_body() -> &'static str {
     match lang() {
         Lang::Fr => {
-            "↑↓ ou F/X : bouger   ←→ ou Z/C : gauche/droite\n\
-             Tab : onglet suivant   Entrée : valider\n\
-             Échap : retour / quitter la saisie\n\
+            "↑↓ ou F/X : déplacer\n\
+             Entrée : choisir\n\
+             Échap : retour (Accueil : quitter)\n\
              H : afficher / masquer cette aide"
         }
         Lang::En => {
-            "↑↓ or F/X : move   ←→ or Z/C : left/right\n\
-             Tab : next tab   Enter : select\n\
-             Esc : back / leave the text field\n\
+            "↑↓ or F/X : move\n\
+             Enter : select\n\
+             Esc : back (Home : quit)\n\
              H : show / hide this help"
         }
     }
@@ -342,8 +450,12 @@ mod tests {
     fn both_languages_have_strings() {
         for l in [Lang::Fr, Lang::En] {
             LANG.store(if l == Lang::Fr { 0 } else { 1 }, Ordering::Relaxed);
-            for i in 0..TAB_COUNT {
-                assert!(!tab(i).is_empty(), "tab {i} vide en {l:?}");
+            for i in 0..SCREEN_COUNT {
+                assert!(!screen_title(i).is_empty(), "titre d'écran {i} vide en {l:?}");
+            }
+            for i in 0..PILL_COUNT {
+                assert!(!pill_key(i).is_empty(), "pastille {i} sans touche en {l:?}");
+                assert!(!pill_label(i).is_empty(), "pastille {i} sans mot en {l:?}");
             }
             for s in [
                 lib_empty(),
@@ -351,13 +463,12 @@ mod tests {
                 server(true),
                 server(false),
                 search_hint(),
-                search_btn(),
                 prev_btn(),
                 next_btn(),
                 dl_error(),
+                dl_empty(),
                 scan_btn(),
                 poweroff_btn(),
-                help_bar(),
                 help_title(),
                 help_body(),
                 close_btn(),
@@ -373,16 +484,28 @@ mod tests {
                 pw_sandbox(),
                 hotspot_btn(),
                 hotspot_off(),
+                home_download(),
+                home_downloads(),
+                home_server(),
+                home_system(),
+                onoff(true),
+                onoff(false),
+                server_toggle(true),
+                server_toggle(false),
             ] {
                 assert!(!s.is_empty(), "chaîne vide en {l:?}");
             }
-            assert!(!lib_title(3).is_empty());
+            assert!(!home_library(3).is_empty());
+            assert!(!count_files(3).is_empty());
+            assert!(!dl_active(2).is_empty());
             assert!(!status("10.0.0.1", 250).is_empty());
             assert!(!page_info(2, 7).is_empty());
             assert!(!sys_info(250, "10.0.0.1").is_empty());
             assert!(!wifi_row("Maison", 80).is_empty());
             assert!(!pw_failed("détail").is_empty());
             assert!(!hotspot_on("ZeroKiwix").is_empty());
+            assert!(!server_url("10.42.0.1", 8080).is_empty());
+            assert_eq!(server_url("", 8080), "—");
         }
         LANG.store(0, Ordering::Relaxed);
     }
@@ -391,23 +514,68 @@ mod tests {
     #[test]
     fn languages_differ() {
         LANG.store(0, Ordering::Relaxed);
-        let fr = (tab(0), lib_empty(), confirm_yes(), help_bar());
+        let fr = (screen_title(S_LIBRARY), lib_empty(), confirm_yes(), help_body(), home_download());
         LANG.store(1, Ordering::Relaxed);
-        let en = (tab(0), lib_empty(), confirm_yes(), help_bar());
+        let en = (screen_title(S_LIBRARY), lib_empty(), confirm_yes(), help_body(), home_download());
         LANG.store(0, Ordering::Relaxed);
         assert_ne!(fr.0, en.0);
         assert_ne!(fr.1, en.1);
         assert_ne!(fr.2, en.2);
         assert_ne!(fr.3, en.3);
+        assert_ne!(fr.4, en.4);
     }
 
-    /// Le nom de l'onglet Téléchargements tient dans la barre d'onglets.
+    /// Les titres d'écran tiennent dans la barre de titre (§13.1 règle 1 :
+    /// le nom à gauche cohabite avec l'information à droite). Le plus long
+    /// est « Téléchargements » (15) : le nom reste en flex grow et l'info
+    /// est en police 10 px, la barre fait 304 px utiles.
     #[test]
-    fn tab_labels_are_short() {
-        for i in 0..TAB_COUNT {
+    fn screen_titles_are_short() {
+        for i in 0..SCREEN_COUNT {
             for l in [Lang::Fr, Lang::En] {
                 LANG.store(if l == Lang::Fr { 0 } else { 1 }, Ordering::Relaxed);
-                assert!(tab(i).chars().count() <= 12, "onglet {i} trop long");
+                assert!(
+                    screen_title(i).chars().count() <= 15,
+                    "titre {i} trop long en {l:?}"
+                );
+            }
+        }
+        LANG.store(0, Ordering::Relaxed);
+    }
+
+    /// Les quatre pastilles du bandeau (§13.1 règle 2, verbatim) :
+    /// `F/X déplacer  Entrée choisir  H aide  Échap retour` / `F/X move
+    /// Enter select  H help  Esc back`.
+    #[test]
+    fn pills_match_spec() {
+        LANG.store(0, Ordering::Relaxed);
+        let fr: Vec<String> = (0..PILL_COUNT)
+            .map(|i| format!("{} {}", pill_key(i), pill_label(i)))
+            .collect();
+        LANG.store(1, Ordering::Relaxed);
+        let en: Vec<String> = (0..PILL_COUNT)
+            .map(|i| format!("{} {}", pill_key(i), pill_label(i)))
+            .collect();
+        LANG.store(0, Ordering::Relaxed);
+        assert_eq!(fr, ["F/X déplacer", "Entrée choisir", "H aide", "Échap retour"]);
+        assert_eq!(en, ["F/X move", "Enter select", "H help", "Esc back"]);
+    }
+
+    /// Le menu d'accueil n'affiche **jamais** « Éteindre » (§13.1) : la
+    /// fermeture est en dernière ligne de l'écran Système, confirmée.
+    #[test]
+    fn home_menu_never_shuts_down() {
+        for l in [Lang::Fr, Lang::En] {
+            LANG.store(if l == Lang::Fr { 0 } else { 1 }, Ordering::Relaxed);
+            for s in [
+                home_library(4),
+                home_download().to_string(),
+                home_downloads().to_string(),
+                home_server().to_string(),
+                home_system().to_string(),
+                help_title().to_string(),
+            ] {
+                assert_ne!(s, poweroff_btn(), "menu d'accueil = « Éteindre » en {l:?}");
             }
         }
         LANG.store(0, Ordering::Relaxed);

@@ -12,7 +12,7 @@
 //! (sous le token de la session LVGL) touche aux widgets.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8};
 
 use crate::catalog::opds::CatalogItem;
 use crate::library::ZimEntry;
@@ -107,6 +107,9 @@ pub static SERVER_RUNNING: AtomicBool = AtomicBool::new(false);
 pub static MEM_KB: AtomicU64 = AtomicU64::new(0);
 /// Dernière adresse IP connue (chaîne vide tant qu'aucune interface n'est montée).
 pub static IP: Mutex<String> = Mutex::new(String::new());
+/// Port HTTP de `kiwix-serve` (écrit par le backend au démarrage, affiché
+/// par l'écran Serveur).
+pub static PORT: AtomicU16 = AtomicU16::new(8080);
 
 /// Opération en attente d'un mot de passe root (§10.5) : posée par le
 /// backend quand il répond [`UiMsg::NeedPassword`], exécutée par

@@ -22,7 +22,7 @@ Contraintes **non négociables** :
 | Pas de X11/Wayland | Rendu direct `/dev/fb0`, entrées `evdev` |
 | RAM applicative | **< 30 Mo** en RSS (tout le reste pour le noyau + `kiwix-serve`) |
 | Cible | Debian ARM — **aarch64** (vérifié) et armv7 (non vérifié, pas de cross-gcc installé) |
-| UI | LVGL 9, navigation **100 % clavier** (flèches, Tab, Entrée, Échap) |
+| UI | LVGL 9, navigation **100 % clavier** (Z/C/F/X, `;` `.`, Entrée, Échap, `H` — §10.4) |
 | Réseau | `tokio` mono-thread, `reqwest` streaming, `quick-xml` en streaming (jamais de XML complet en RAM) |
 | Serveur | `kiwix-serve` piloté en arrière-plan, `--threads=2`, supervision + arrêt propre |
 
@@ -77,10 +77,11 @@ src/
 ├── main.rs          # ordre d'init : fb → lv_init(session) → group → display → keypad → ui::build → boucle
 ├── state.rs         # ✓ Cmd/UiMsg + files Mutex<Vec> + état partagé (LIBRARY, CATALOG, IP, LANG…)
 ├── app.rs           # ✓ backend tokio : drain CMDQ → exécute (scan/HTTP/nmcli) → push UiMsg ; tique 1 s / 500 ms
-├── i18n.rs          # ✓ FR/EN : toutes les chaînes d'UI (tab(), status(), help_bar()…), jamais de texte en dur
+├── i18n.rs          # ✓ FR/EN : toutes les chaînes d'UI (screen_title(), menu(), pills()…), jamais de texte en dur
 ├── ui/
-│   ├── mod.rs       # ✓ build() (TabView 4 pages + bandeau d'aide + 2 surcouches), refresh()/render(), handlers ZST
-│   ├── theme.rs     # ✓ palette Famicom §10.2 (SEUL endroit des couleurs) : apply/button/page/help_bar/panel
+│   ├── mod.rs       # ✓ build() (barre de titre + pastilles + 7 écrans + 3 surcouches), pile de navigation,
+│   │                #   rebuild_group (groupe = écran courant, §13.1 règle 7), refresh()/render(), handlers ZST
+│   ├── theme.rs     # ✓ palette zeromount §13.1 règle 4 (SEUL endroit des couleurs) : title_bar/content/footer/pill/page/row/panel
 │   └── font.rs      # ✓ TinyTTF : chemins Noto CJK §10.3, OnceLock, repli DejaVu (cf. piège §7 : préfixe A:)
 ├── hal/
 │   ├── display.rs   # ✓ FbFlush (impl Flush → mmap /dev/fb0, mode Direct) + Display::create
@@ -113,6 +114,12 @@ main.rs boucle : ui.refresh() drain MSGQ ──▶ mutations LVGL (avec token)
 - Les handlers sont ZST : toute donnée passe par `data: UserData` ou un static.
 
 ## 5. État d'avancement
+
+> **État au 2026-12-02** : **refonte d'interface §13.1 codée et validée hors matériel** (27 tests verts,
+> builds dev + aarch64 sans warning, 20 captures `--demo` FR/EN conformes, `.deb` rebâti 1,20 Mo).
+> **Reste à faire sur l'appareil** (parti avec l'opérateur) : les 3 critères device du §13.1 — preuve
+> `ZK_DEBUG` du groupe de focus, séquence pause/reprise sous `ZK_KEYS`, RSS < 30 Mo — puis re-vérifier
+> le rendu des 7 écrans. **Rien n'est committé** (9 fichiers modifiés, §11).
 
 - [x] **Étape 1** — projet, `Cargo.toml`, `.cargo/config.toml`, HAL LVGL
       (`/dev/fb0` + `evdev`), boucle timer, groupe de focus, écran placeholder.
@@ -244,10 +251,63 @@ main.rs boucle : ui.refresh() drain MSGQ ──▶ mutations LVGL (avec token)
       publie pour l'instant un `copyright` placeholder prévenu en stderr) ;
       `app-builder.json` + `packaging/icon.png` du Store **uniquement en fin
       de projet**, **jamais `czdev publish`**.
+- [x] **Refonte d'interface §13/§13.1 — CODÉE HORS MATÉRIEL (2026-12-02)**
+      (décision du propriétaire, cf. §13) : **plus aucun `TabView`** —
+      structure de la famille : **menu d'accueil + 7 écrans à un seul but**
+      (Accueil, Bibliothèque, Télécharger, Téléchargements, Serveur,
+      Système, Aide), **barre de titre 18 px** (nom gauche / info à droite
+      colorée selon l'état), **pastilles de touches** en bas (déplacement en
+      premier, verbatim §13.1 règle 2), **ligne sélectionnée** =
+      `SELECTED_ROW` + marqueur `▶` accent + valeur `DIM`, **groupe de focus
+      = écran courant seul** (`lv_group_remove_all_objs` + ré-ajout des
+      seuls objets visibles à chaque changement — règle 7, qui est la clé
+      du POINT OUVERT ci-dessous), Échap = écran précédent, Accueil = quitte.
+      `theme.rs` réécrit sur la palette zeromount (`BACKGROUND #0e1116`,
+      `SURFACE #161b24`, `BAR #0a0d12`, `BORDER #38445a`, `DIM #9aa5b8`,
+      `SELECTED_ROW #16253d`, `INSET/BAR_H/FOOT_H/ROW_H 18`, rose `#ff5fa2`
+      primaire) ; `i18n.rs` : `screen_title` + 7 titres + menu + pastilles +
+      nouvelles chaînes, tests `pills_match_spec` /
+      `home_menu_never_shuts_down` (« Éteindre » **jamais** sur l'Accueil,
+      en dernière ligne de Système avec confirmation + mot de passe) ;
+      pages masquées par `set_hidden` (widgets créés une fois) ; pile
+      `Vec<Screen>` + `selections[7]` ; surcouches (aide/confirm/password)
+      en premier dans le groupe quand ouvertes ; champ de saisie dans le
+      groupe sur l'écran Recherche. Mode démo adapté : **10 scènes** ×
+      FR/EN (`Scene::screen()` : aide → Accueil, confirm/password →
+      Système).
+      **Vérifié hors matériel** : `cargo build` + `cargo build --release
+      --target aarch64-unknown-linux-gnu` **sans warning** ; `cargo test`
+      **27 verts** (24 anciens + `pills_match_spec`,
+      `home_menu_never_shuts_down`, `screen_titles_are_short` porté à 15 :
+      « Téléchargements ») ; **20 captures `--demo`** (10 scènes × FR/EN)
+      dans `/tmp/opencode/zk-demo/` : barre de titre, pastilles conformes
+      verbatim, marqueur ▶, valeurs colorées (ON vert, ‖ orange, ✓ vert,
+      erreurs rouges), surcouches centrées, **palette au pixel = charte
+      zeromount quantifiée RGB565** (seule dérivée non alignée : 33 px
+      d'anticrémage gamma du glyphe du champ de saisie) ; aucun contenu
+      coupé (« Éteindre » atteignable au scroll sur Système). **Correctif
+      au passage** : le placeholder du champ mot de passe restait « Mot de
+      passe… » en EN — `seed(args.lang)` était appelé **après** `ui::build`
+      dans la démo et `sync_language` ne rafraîchissait que le placeholder
+      de recherche → `seed` déplacé avant `build` + `sync_language` met
+      aussi à jour `pw_hint` ; 20 captures régénérées, placeholder EN
+      « Password… » vérifié.
+      **Reste** : critères **device** de §13.1 (preuve `ZK_DEBUG` du groupe,
+      séquence pause/reprise `ZK_KEYS` sans atteindre « Éteindre », RSS
+      < 30 Mo) — **l'appareil est parti avec l'opérateur** : à faire au
+      retour ; `.deb` **rebâti** (`dist/Zerokiwix_0.1.0_rev1_arm64.deb`
+      1,20 Mo). Rien committé (§11).
 
 ### Tests appareil — ce qui est vérifié / ce qui ne l'est pas (§10.9)
 
-**Vérifié sur l'appareil** : démarrage, ouverture `/dev/fb0` (320×170,
+> **Refonte §13.1 (2026-12-02)** : les vérifications visuelles ci-dessous
+> datent de l'UI à **TabView 4 onglets** (remplacée). Ce qui reste valable
+> après la refonte : droits/fd/threads, RSS, chaîne OPDS → DL → serveur,
+> saisie `TextArea`, surcouche mot de passe. **À re-vérifier sur la carte** :
+> rendu des 7 écrans + barre de titre + pastilles, navigation Z/C/F/X entre
+> écrans, groupe de focus (preuve `ZK_DEBUG`), pause/reprise, RSS.
+
+**Vérifié sur l'appareil (UI TabView, historique)** : démarrage, ouverture `/dev/fb0` (320×170,
 16 bpp, stride 640), exécution du binaire aarch64 strié, **RSS 5672-5804 kB**,
 threads evdev en lecture (`event0` `gpio_ir_recv`, `event1` `vc4-hdmi`,
 `event3` `tca8418c` ouverts), capture framebuffer (PNG), rendu des 4 pages
@@ -280,10 +340,10 @@ evdev vers `/dev/input/event3` n'atteint pas les lecteurs depuis SSH — les
 événements écrits dans le nœud ne sont pas redistribués ; seule l'injection
 `uinput` root ou de vraies touches fonctionneraient), alias §10.4 en conditions
 réelles, **pause/reprise d'un téléchargement (bloqué : voir le point ouvert
-ci-dessous)**, saisie du mot de passe Wi-Fi, armv7. **`--demo --png` implémenté et testé hors matériel** (7 scènes
-+ EN ; le rendu a été comparé pixel à pixel aux captures d'écran de l'appareil) —
+ci-dessous)**, saisie du mot de passe Wi-Fi, armv7. **`--demo --png` implémenté et testé hors matériel** (10 scènes
+depuis la refonte §13.1, x FR/EN ; le rendu a été comparé pixel à pixel aux captures d'écran de l'appareil) —
 reste à vérifier sur la carte que le mode normal n'est pas régressé par le
-nouveau branchement des arguments. **`sudo` §10.5 + point d'accès** : 25
+nouveau branchement des arguments. **`sudo` §10.5 + point d'accès** : 27
 tests hors-ligne verts (stdin, vidage, timeout, sandbox, garde-fou `--sudo`,
 argv NM sans shell, détection `active`, séquence stoppée à la 1ʳᵉ erreur) et
 l'ouverture de la surcouche est **observée sur la carte**, mais **le flux
@@ -294,17 +354,27 @@ erreur) et la scène `system` montre le bouton, mais **le profil
 `zerokiwix-hotspot` n'a jamais été créé sur la carte** (NM + polkit + sudo).
 **`.deb` §10.6** : construit et inspecté hors appareil (`dpkg-deb -I/-c`,
 garde-fou `Exec` testé) mais **jamais installé ni lancé via APPLaunch** sur
-la carte (mot de passe root requis pour `dpkg -i`) ; **le `dist/` actuel est
-OBSOLETE** (binaire antérieur aux 4 correctifs du 2026-12-01 : rebâtir avec
-`packaging/build-deb.sh` avant toute installation). **Logo §10.1** : PNG contrôlés
+la carte (mot de passe root requis pour `dpkg -i`) ; ~~`dist/` obsolète~~
+**rebâti le 2026-12-02** après la refonte (`packaging/build-deb.sh` →
+`Zerokiwix_0.1.0_rev1_arm64.deb` 1,20 Mo) ; **jamais installé**. **Logo §10.1** : PNG contrôlés
 sur cet écran, pas encore vus dans le lanceur.
 
 > **Bandeau d'aide d'alias testable sans matériel** : `ZK_KEYS=9,9,9` (codes
 > LVGL séparés par des virgules) injecte des touches dans `KeyState` comme le
-> ferait la thread evdev, et `ZK_TAB=0..3` force l'onglet affiché — les deux
+> ferait la thread evdev, et `ZK_TAB=0..6` force l'écran affiché (index
+> `i18n::S_*`, depuis la refonte) — les deux
 > sont des variables de test §10.9, inactives en fonctionnement normal.
 
 ### POINT OUVERT (2026-12-01) : trajectoire de focus sous `ZK_KEYS` — à élucider
+
+> **Mise à jour 2026-12-02 (refonte §13.1)** : la cause structurelle
+> probable est traitée — il n'y a **plus de TabView ni d'onglets** : le
+> groupe est reconstruit à chaque changement d'écran et ne contient que
+> les objets **visibles** de l'écran courant (règle 7, `rebuild_group` +
+> `group_signature` dans `src/ui/mod.rs`). Les faits ci-dessous restent
+> valables pour comprendre l'ancien comportement ; **la séquence
+> pause/reprise doit être rejouée sur l'appareil** (parti avec
+> l'opérateur) pour clore ce point.
 
 **Contexte** : le seul test restant de la chaîne est la **pause/reprise** :
 séquence prévue = 5×NEXT (onglet0 → champ recherche) → taper `vikidia` → ENTER
@@ -356,13 +426,16 @@ essai, un ENTER a ouvert la **surcouche mot de passe via « Éteindre »**
    en append → contenu entrelacé, ZIM corrompu) — garde ajouté dans
    `start_download` (« Déjà en cours »), déployé.
 
-**État machine au moment de l'annotation** : binaire corrigé déployé en
-`/tmp/zerokiwix` ; app **lancée** (surcouche mot de passe potentiellement
-ouverte, à `pkill` avant tout scp — ETXTBSY sinon) ; `gh0st.service` **toujours
-arrêté** (le relancer en fin de session) ; fichiers de test : seul
-`wikiquote_fr_all_maxi_2026-11.zim` (complet, conservé pour tester le serveur),
-les partiels `wikipedia_*` ont été supprimés ; `dist/*.deb` obsolète ;
-**25 tests verts**, builds dev + aarch64 sans warning ; rien commité (§11).
+**État machine (mis à jour 2026-12-02)** : **aucune app lancée** sur la
+machine de dev (l'appareil est parti avec l'opérateur — plus rien à `pkill`
+ici, `gh0st.service`/`zeromount-downloads.service` sont des unités **de la
+carte**) ; bibliothèque = la carte (`~/.local/share/zerokiwix` inexistant sur
+cette machine), seul `wikiquote_fr_all_maxi_2026-11.zim` y est conservé ;
+`dist/*.deb` **rebâti 2026-12-02** ; **27 tests verts**, builds dev + aarch64
+sans warning ; rien commité (§11).
+*(État au moment de l'annotation d'origine, 2026-12-01 : binaire déployé en
+`/tmp/zerokiwix`, app lancée, `gh0st.service` arrêté, 25 tests, `dist/`
+obsolète.)*
 
 ## 6. Conventions de code
 
@@ -395,16 +468,16 @@ les partiels `wikipedia_*` ont été supprimés ; `dist/*.deb` obsolète ;
 | Fond blanc / thème bleu par défaut | `lv_theme_apply` appelle `lv_obj_remove_style_all` ; nos styles posés **après** gagnent par ordre d'insertion. Si le fond reste blanc : le `bg_color` local n'est pas posé (ou est posé avant) — vérifier que `theme::apply` tourne **après** toute création LVGL et que le selector est `Part::MAIN` |
 | `lvgl_rust::Error` refuse `.context()` | N'implémente pas `std::error::Error` → helper `fn gl<T>(r) -> anyhow::Result<T>` (`map_err(\|e\| anyhow!("{e:?}"))`), présent dans `ui/mod.rs` et `theme.rs` |
 | `lvgl_rust::style::color` introuvable | Le module `style` est **privé** : `color::hex` est ré-exporté à la **racine** (`lvgl_rust::color::hex`) |
-| `lv_obj_get_child` / `lv_label_set_text` / `lv_group_focus_obj` | Pas dans les wrappers → FFI direct `lvgl_rust::sys::…` (usage dans `set_tab_title`) ; les constantes de touches sont `lv_key_t_LV_KEY_*` |
-| Onglet qui défile mal / scroll clampé | Les pages d'un TabView **ne doivent jamais être masquées** (sinon `lv_obj_scroll_to_x` est clampé) ; `EventCode::FOCUSED` → `post(set_tab, tab)` ; `scroll_on_focus` partout ; `set_tab_bar_size(28)` (défaut 65 px = DPI/2, inutilisable sur 170 px) |
+| `lv_obj_get_child` / `lv_label_set_text` / `lv_group_focus_obj` | Pas dans les wrappers → FFI direct `lvgl_rust::sys::…` (usage dans `diag_nav`) ; les constantes de touches sont `lv_key_t_LV_KEY_*` |
+| Scroll clampé / pages masquées (ancien TabView) | **Sans objet depuis la refonte §13.1** (plus de TabView) : les pages sont maintenant masquées volontairement (`set_hidden`) et c'est le comportement voulu — seul l'écran courant est visible et défilable. L'astreinte d'alors (« ne jamais masquer une page », `set_tab_bar_size(28)`) concernait le défilement horizontal des onglets |
 | Handlers LVGL qui veulent appeler LVGL | Interdit : `Owned::handle()` est `&self`, `Owned` n'a pas `as_ptr()`, `screen` emprunte `&mut Lvgl` → styles/labels posés **après** `drop(screen)` via handles ; depuis un handler : `e.lv().post(f, data)` |
 | Deux apps sur le framebuffer | Interdit : tuer `zeromount-cardputer` **avec `SIGCONT` d'abord** (PID fils de `gh0st shell`, unité `app-zeromount-cardputer`) ; **ne jamais arrêter `zeromount-downloads.service`** (worker curl, unité séparée) |
-| Onglet/barre affiche le contenu d'un autre onglet | **`FbFlush::flush` (mode Direct)** : `pixels` couvre tout l'écran → l'offset source doit être `y1 * stride + x1 * 2`. Sans `x1 * 2`, une flush partielle (`x1 > 0`, ex. `area=(310,34)-(313,157)`) recopie la colonne 0 à droite. Cf. journal 2026-11-30 |
-| Tofu sur les accents (bis) | Même avec `font::ui()` = `Some`, le **thème LVGL par défaut applique `text_font` Montserrat (ASCII) à `theme->styles.scr`**, hérité par le TabView et tout son sous-arbre → poser une police locale **après** la création des onglets (`theme::style_tabview`), sinon tout reste en Montserrat |
+| Zone de l'écran qui affiche le contenu d'une autre zone | **`FbFlush::flush` (mode Direct)** : `pixels` couvre tout l'écran → l'offset source doit être `y1 * stride + x1 * 2`. Sans `x1 * 2`, une flush partielle (`x1 > 0`, ex. `area=(310,34)-(313,157)`) recopie la colonne 0 à droite. Cf. journal 2026-11-30 (trouvé à l'époque sur l'onglet actif, mais le bug est indépendant de l'UI) |
+| Tofu sur les accents (bis) | Même avec `font::ui()` = `Some`, le **thème LVGL par défaut applique `text_font` Montserrat (ASCII) à `theme->styles.scr`**, hérité par tout le sous-arbre → `theme::apply(screen, police)` pose la police locale **sur l'écran** après `lv_theme_apply` (insertion après = gagne), sinon tout reste en Montserrat. (À l'époque : `theme::style_tabview` — supprimé avec le TabView, le principe est le même) |
 | Écriture dans `/dev/input/event*` sans effet | Depuis SSH, écrire des `input_event` dans le nœud evdev **n'est pas redistribué** aux lecteurs (et `uinput` exige root). Utiliser `ZK_KEYS` / `ZK_TAB` (§10.9) pour tester la navigation sans matériel |
 | Écran de verrouillage pendant les tests | `gh0st.service` (systemd --user) verrouille au bout d'un moment et recouvre le framebuffer : les captures semblent « corrompues ». `systemctl --user stop gh0st.service` **pendant** le test, puis `start` à la fin |
 | **Lignes grises horizontales (2 px, RGB (90,93,99)) sous les boutons, prises pour la barre de progression** | **Ombre de bouton du thème clair** : `LV_THEME_DEFAULT_DARK 0` → `styles.btn` pose `shadow_color=GREY #9E9E9E` `shadow_opa=50 %` `ofs_y=3` (gris @50 % sur surface à travers RGB565 = (90,93,99) exactement). **Fix** : `theme::button()` → `set_style_shadow_opa(0)`. Ne jamais re-chercher un scrollbar ni la barre là-dessus |
-| Barre `lv_bar` invisible dans une rangée flex colonne | Le thème clair hérite d'un `pad_row` (intervalle entre enfants) de 8 px : bouton 22 + 8 + barre 5 = 35 > 27 px de contenu → la barre est poussée **hors de la rangée** (clippée). Fix : `set_style_pad_row(0)` sur la rangée. Repérer avec `lv_obj_get_child` + `lv_obj_get_coords` (offset du scroll TabView : x ≈ +640 = 2 onglets × 320) |
+| Barre `lv_bar` invisible dans une rangée flex colonne | Le thème clair hérite d'un `pad_row` (intervalle entre enfants) de 8 px : bouton 22 + 8 + barre 5 = 35 > 27 px de contenu → la barre est poussée **hors de la rangée** (clippée). Fix : `set_style_pad_row(0)` sur la rangée. Repérer avec `lv_obj_get_child` + `lv_obj_get_coords` (à l'époque : offset du scroll TabView x ≈ +640 = 2 onglets × 320) |
 | « Serveur: OFF » alors que le ZIM est bon, aucun message au journal | **`kiwix-serve` 3.7.0 a retiré `--nolocalpages`** (inconnu → exit 2 immédiat, notre stderr est dédié → process fantôme). Ne jamais ré-ajouter l'option ; en cas de doute : `kiwix-serve --help` sur la carte. Les plantages répétés remontent maintenant au journal (5 tentatives) |
 | Téléchargement qui « plante » toute la bibliothèque / fichier `.zim` corrompu | `/var/lib` est à root : l'app tourne comme utilisateur normal → répertoire système **jamais créable**. Chemin = `default_lib_dir()` (`~/.local/share/zerokiwix`, `ZK_LIB` le remplace) + `ensure_parent()` avant écriture. Jamais deux tâches sur le même fichier : garde « Déjà en cours » dans `start_download` |
 
@@ -413,7 +486,7 @@ les partiels `wikipedia_*` ont été supprimés ; `dist/*.deb` obsolète ;
 ```sh
 export PATH="/home/sukoshi/.cargo/bin:$PATH"
 cargo build 2>&1 | grep -E "^error" -A10   # erreurs seules
-cargo test                                   # tests unitaires (12 verts)
+cargo test                                   # tests unitaires (27 verts)
 cargo build --release --target aarch64-unknown-linux-gnu
 file target/aarch64-unknown-linux-gnu/release/zerokiwix   # vérif ELF ARM64
 
@@ -429,6 +502,9 @@ ssh <hote> 'cat /dev/fb0 > /tmp/fb.raw' && scp <hote>:/tmp/fb.raw /tmp/opencode/
 # Mesures :
 ssh <hote> 'grep VmRSS /proc/$(pgrep -f "^/tmp/zerokiwix")/status'
 ssh <hote> 'cat /tmp/zk.log'
+
+# Captures hors matériel (10 scènes × FR/EN, cf. §10.9) :
+./target/debug/zerokiwix --demo home --png /tmp/opencode/zk-demo/home.png [--lang en] [--frames 300]
 
 # AVANT un test : tuer zeromount-cardputer (SIGCONT d'abord) ;
 # APRÈS le test : le relancer. Ne JAMAIS toucher à zeromount-downloads.service.
@@ -468,6 +544,7 @@ ssh <hote> 'cat /tmp/zk.log'
 | 2026-12-01 | LLM principal | **Test appareil #2 — chaîne complète OPDS → DL → bibliothèque → kiwix-serve VÉRIFIÉE sur carte ; 4 correctifs ; un point ouvert (§5)**. **Correctifs** : (1) `LIB_DIR` `/var/lib/zerokiwix` → **`~/.local/share/zerokiwix`** (`default_lib_dir()`, repli `/tmp/zerokiwix-lib`) + `create_dir_all` au démarrage + `ensure_parent()` dans `Download::run` + test dédié — `/var/lib` est à root : sur installation fraîche **tous les téléchargements échouaient** (modèle : `zeromount` garde aussi ses données sous le home) ; (2) **`kiwix-serve` 3.7.0 a retiré `--nolocalpages`** → exit 2 instantané, stderr dédié → « serveur fantôme » (aucun process, aucun message) : option supprimée de `KiwixServer::start` ; (3) après 5 relances ratées, ligne au journal « Serveur : kiwix-serve a planté (5 tentatives) » (l'état fantôme était invisible dans l'app) ; (4) **garde anti double-téléchargement** dans `start_download` (double ENTER sur une ligne = deux `File` append sur le même chemin → ZIM corrompu) — trouvé en observant un `.zim` pousser anormalement vite. **Vérifié sur carte** (captures `zk-dev-*.png`) : recherche OPDS réelle (301 → `opds.library.kiwix.org`, `.zim.meta4` gérés), téléchargement complet **114 813 371 o zéro erreur**, bibliothèque + case à cocher au clavier, `curl 200` (5 053 o) sur `127.0.0.1:8080` avec le ZIM servi, « Serveur: ON » + IP, RAM 243 Mo, surcouche mot de passe ouverte depuis « Éteindre », 25 tests verts. **Point ouvert documenté dans §5** : la séquence pause/reprise n'a pas abouti (focus dévié — un ENTER a ouvert la surcouche via « Éteindre ») ; ordre de groupe, cadence d'injection (21 iters/touche), échantillonnage `diag_nav` (tous 100 iters) et `chemin` observés y sont consignés avec les hypothèses pour le LLM partenaire. `dist/*.deb` **obsolète** (rebâtir avant installation) |
 | 2026-12-01 | Claude (session `zerostack`) | **Revue d'interface vs charte famille (lecture seule)** : palette, clavier, polices, FR/EN conformes ; écarts E1-E6 (barre de titre, structure en onglets, bandeau d'aide, composants, sélection, densité) consignés au **§13**, lien avec le point ouvert du focus (§5). **§11 corrigé** : commit initial `554b089` poussé, dépôt GitHub public créé. Aucun code modifié |
 | 2026-12-01 | Claude (session `zerostack`) | **Décision du propriétaire : refonte de la structure** (menu + écrans à un seul but, barre de titre, pastilles d'aide, groupe de focus limité à l'écran, plus d'onglets). Cahier des charges et critères d'acceptation au **§13.1**. Aucun code modifié |
+| 2026-12-02 | LLM principal | **Refonte §13/§13.1 codée** : `src/ui/mod.rs` réécrit (1580+ lignes) — `Screen` 7 écrans + pile de navigation (`goto`/`nav_back`/`quit`/`goto_screen_idx`), barre de titre (`update_title`, info colorée selon l'état), pastilles verbatim, `rebuild_group` (**groupe = écran courant seul** : `remove_all` + seuls objets visibles, surcouches d'abord, champ de saisie sur Recherche — règle 7 / clé du POINT OUVERT §5), `sync_markers` (▶ suit le focus, sélection mémorisée), `group_signature` (le groupe ne se refait que si la structure change), `refresh`/`render` (données seules, widgets créés une fois), `diag_nav`/`diag_system` (`ZK_DEBUG`). `theme.rs` palette zeromount + `floating()` ; `i18n.rs` : `screen_title`, menu, `pills`, `count_files`/`server`/`server_toggle`/`server_url`/`wifi_row`/`dl_paused`/`dl_done`/`dl_empty`/`onoff`, morts `search_btn`/`dl_row` retirés ; `demo.rs` 10 scènes (`Scene::screen()`) ; `main.rs` `goto_screen_idx`. **Correctifs au build** : `set_hidden` helper (pas d'`is_hidden` sur `ObjMut` — `lv_obj_set_hidden` est déjà un no-op), pages créées sans appel style dans la boucle, `scroll_on_focus(btn.upcast())`, `LAST_QUERY.0`, SAFETY sur `lv_obj_get_index`, textes des boutons de surcouche (`confirm_yes`/`confirm_no`/`close_btn`/`pw_ok` n'étaient pas posés — warnings de morts), `LAST_STRUCT` branché sur `group_signature`, titre « Téléchargements » 15 c. **Vérifié hors matériel** : build dev + cross aarch64 sans warning, **27 tests verts**, **20 captures `--demo`** (10 scènes × FR/EN) contrôlées à l'œil + au pixel (palette RGB565 conforme, 33 px d'anticrémage hors charte), `.deb` rebâti (1,20 Mo). **Critères device reportés** (appareil parti avec l'opérateur) : preuve groupe `ZK_DEBUG`, pause/reprise `ZK_KEYS`, RSS < 30 Mo. Rien committé (§11) |
 
 ## 10. Intégration à la famille ZeroStack (OBLIGATOIRE)
 
@@ -496,6 +573,12 @@ chemin relatif `../` dans `Cargo.toml` (un clone propre casserait) : si tu veux 
 - Ne touche pas à `../zerostack-logos` (autre dossier) : ajoute ton logo chez toi. Le propriétaire l'y intégrera.
 
 ### 10.2 Style visuel « Famicom » et palette
+
+> **Remplacé sur le fond/les surfaces par la refonte §13.1 règle 4 (2026-12-02)** :
+> `theme.rs` utilise maintenant la palette **zeromount** complète (`BACKGROUND #0e1116`,
+> `SURFACE #161b24`, `BAR #0a0d12`, `BORDER #38445a`, `DIM #9aa5b8`, `SELECTED_ROW #16253d`,
+> `INSET 4`, `BAR_H/FOOT_H/ROW_H 18`) + primaire rose `#ff5fa2`. Les valeurs ci-dessous restent
+> valables pour le **texte/accent/warn/ok/err** (inchangés par la refonte).
 
 Valeurs lues dans `../zeromount/crates/zeromount-ui/src/style.rs` (écran **320×170**, fond sombre, pas de dégradé lourd) :
 
@@ -614,17 +697,18 @@ Reprends l'esprit :
 - Chaque module non graphique a des **tests unitaires hors-ligne** (OPDS, reprise de téléchargement, scan `.zim`…).
 - Un mode **démo sans matériel** qui rend un écran dans un PNG (`zerokiwix --demo <scène> --png out.png`) permet de
   contrôler chaque écran, FR et EN, sans l'appareil : regarde le PNG. Pour LVGL, rends dans un tampon mémoire avec le
-  même `Flush` que le framebuffer et écris le PNG. **Implémenté** (`src/demo.rs`) : scènes `library`, `catalog`,
-  `downloads`, `system`, `help`, `confirm`, `password`, langue `--lang fr|en`, nombre d'itérations `--frames`
-  (défaut 300) ; encodeur PNG maison sans dépendance ; les captures se regénèrent en `./target/debug/zerokiwix
-  --demo <scène> --png /tmp/opencode/zk-demo/<scène>.png`.
+  même `Flush` que le framebuffer et écris le PNG. **Implémenté** (`src/demo.rs`) : scènes `home`, `library`, `search`,
+  `catalog`, `downloads`, `server`, `system`, `help`, `confirm`, `password` (depuis la refonte §13.1 — les surcouches
+  `help`/`confirm`/`password` s'ouvrent sur leur écran d'origine via `Scene::screen()`), langue `--lang fr|en`, nombre
+  d'itérations `--frames` (défaut 300) ; encodeur PNG maison sans dépendance ; les captures se regénèrent en
+  `./target/debug/zerokiwix --demo <scène> --png /tmp/opencode/zk-demo/<scène>.png`.
 - Teste **sur l'appareil** (le propriétaire fournit l'adresse) : démarrage, RSS, clavier, un vrai `kiwix-serve`, un
   téléchargement interrompu puis repris. **Dis explicitement ce qui n'a pas été vérifié sur l'appareil.**
 - **Sans matériel** (§10.9, Variables d'environnement inactives en usage normal) :
   - `ZK_DEBUG=1` : traces `println!` (macro `zlog!`) — sans elle, le log est vide ;
   - `ZK_KEYS=9,9,9` : codes LVGL injectés dans `KeyState` appui/relâchement comme la thread evdev
     (9 = `LV_KEY_NEXT`, 11 = `LV_KEY_PREV`, 19 = droite, 20 = gauche, 17 = haut, 18 = bas, 10 = ENTER, 27 = ESC) ;
-  - `ZK_TAB=0..3` : force l'onglet affiché à l'itération 50 (contrôle le rendu d'une page sans simuler toute la navigation) ;
+  - `ZK_TAB=0..6` : force l'écran affiché (index `i18n::S_*`, pile `[Accueil, écran]`) à l'itération 50 (contrôle le rendu d'un écran sans simuler toute la navigation) ;
   - `ZK_FB` : chemin du framebuffer (défaut `/dev/fb0`).
 
 ## 11. Dépôt Git (créé le 2026-11-30)
@@ -639,7 +723,9 @@ Le dossier est maintenant un dépôt Git (branche `main`). **Ne relance pas `git
   `git diff` pour voir ce que tu as changé (tout ce qui est modifié après `554b089` apparaît comme modification non commitée).
 - **Ne jamais ajouter** : `target/`, `dist/`, `*.deb`, `.mimocode/` (déjà ignorés), les photos de `../cardputer-reference`,
   l'adresse IP de l'appareil de test, des mots de passe, des captures d'écran d'un autre projet.
-- Il manque encore un fichier `LICENSE` (MIT, comme `Cargo.toml` le déclare) : à ajouter par le propriétaire ou sur son accord.
+- **2026-12-02 (Claude, à la demande du propriétaire)** : fichier `LICENSE` (MIT) ajouté, refonte §13.1 **commitée et poussée**
+  sur `origin/main`. Les mentions « rien committé » et « `LICENSE` à ajouter » ailleurs dans ce fichier sont **périmées**.
+  La règle reste : pas de nouveau commit ni push sans demande du propriétaire.
 - Dépôt GitHub créé le 2026-12-01 : `https://github.com/sukoshi1507/zerokiwix` (**public**, comme les autres projets).
   **Toujours valable : jamais de `czdev publish`, de tag ni de release** avant la fin du projet (voir §5, étape 5 : `app-builder.json`
   et le Store « uniquement en fin de projet »). `app-builder.json` et `CHANGELOG.md` n'existent pas encore.
@@ -700,6 +786,12 @@ et note-le dans le journal.
   le test précédent ne les a jamais vraiment exercés (l'écran ne se redessinait pas).
 
 ## 13. Écarts d'interface avec la famille ZeroStack (revue du 2026-12-01, par Claude, session `zerostack`)
+
+> **ÉTAT (2026-12-02) : refonte réalisée** (décision du propriétaire ci-dessous, cahier des charges §13.1) —
+> **E1-E6 tous traités** : barre de titre ✓, menu + 7 écrans ✓, pastilles verbatim ✓, composants Famicom ✓,
+> marqueur ▶ + `SELECTED_ROW` ✓, écran Recherche dédié (Catalogue allégé) ✓. Vérification hors matériel au §5
+> (étape « Refonte d'interface ») ; **re-vérification sur l'appareil à faire**. Le tableau ci-dessous décrit
+> l'UI **d'avant** (utile pour comprendre le pourquoi de la refonte).
 
 > Revue **lecture seule** demandée par le propriétaire : les 5 scènes de démo (`--demo library|catalog|downloads|system|help
 > --lang fr --png`) ont été comparées à la charte du §10 et à une capture de `zeromount` (`--png`). **Aucun code modifié.**
@@ -768,16 +860,22 @@ C'est une conséquence directe de E2. Pistes (à arbitrer par le propriétaire, 
 
 **Ce qui ne change pas** : backend (OPDS, téléchargement + reprise, `kiwix-serve`, système), `sudo.rs`, `i18n.rs` (FR/EN ; ajouter les
 nouvelles chaînes, jamais de texte en dur), polices, logo, `.deb`. Le mode `--demo` est **adapté** aux nouveaux écrans (scènes :
-`home`, `library`, `catalog`, `detail`, `downloads`, `server`, `system`, `help`, `confirm`, `password`) × FR/EN.
+`home`, `library`, `search`, `catalog`, `downloads`, `server`, `system`, `help`, `confirm`, `password`) × FR/EN —
+**arbitrage** : la scène `detail` du cahier des charges est devenue `search` (l'écran de saisie dédié exigé par la table ;
+l'Entrée sur une ligne du catalogue lance directement le téléchargement, pas d'écran de détail).
 
-**Critères d'acceptation** (tous à noter dans le journal avec la mesure) :
-1. Aucun `TabView`/onglet dans `src/ui/` ; la navigation est celle de l'enum d'écrans.
-2. Captures `--demo` FR/EN **comparables à une capture de `zeromount`** : barre de titre, liste, pastilles, marqueur de sélection.
-3. Un test (ou un diagnostic `ZK_DEBUG`) **prouve** que le groupe de focus ne contient que les objets de l'écran courant ; la séquence
-   pause/reprise du §5 passe sous `ZK_KEYS` sans atteindre « Éteindre ».
-4. RSS < 30 Mo mesuré sur l'appareil ; builds dev + aarch64 sans warning ; **les 25 tests actuels restent verts** (+ les nouveaux).
-5. `dist/*.deb` reconstruit après la refonte (le `dist/` actuel est obsolète).
+**Critères d'acceptation** (tous à noter dans le journal avec la mesure) — **état au 2026-12-02** :
+1. ✅ Aucun `TabView`/onglet dans `src/ui/` ; la navigation est celle de l'enum d'écrans. *(vérifié : 0 occurrence)*
+2. ✅ Captures `--demo` FR/EN **comparables à une capture de `zeromount`** : barre de titre, liste, pastilles, marqueur de sélection.
+   *(20 captures dans `/tmp/opencode/zk-demo/`, contrôlées à l'œil + palette au pixel)*
+3. ⏳ Un test (ou un diagnostic `ZK_DEBUG`) **prouve** que le groupe de focus ne contient que les objets de l'écran courant ; la séquence
+   pause/reprise du §5 passe sous `ZK_KEYS` sans atteindre « Éteindre ». *(diagnostics `diag_nav`/`diag_system` prêts ; **device** :
+   appareil parti avec l'opérateur)*
+4. ⏳ RSS < 30 Mo mesuré sur l'appareil *(**device**) ; builds dev + aarch64 sans warning ✅ ; **les 25 tests actuels restent verts**
+   ✅ *(27 verts : 24 anciens + 3 nouveaux)*.
+5. ✅ `dist/*.deb` reconstruit après la refonte *(2026-12-02, 1,20 Mo)*.
 
 **Méthode conseillée (économe)** : refaire d'abord le squelette (barre de titre, pastilles, une liste avec marqueur, changement d'écran
 + groupe de focus), valider sur une capture, **puis** porter les écrans un par un (Accueil, Système, Bibliothèque, Téléchargements,
-Télécharger). Une capture par étape ; ne pas tout réécrire d'un coup.
+Télécharger). Une capture par étape ; ne pas tout réécrire d'un coup. — **APPLIQUÉE (2026-12-02)** : squelette validé sur la
+capture Accueil, puis écrans portés un par un, une capture FR/EN par étape.

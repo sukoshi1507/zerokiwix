@@ -106,9 +106,9 @@ async fn run() -> Result<()> {
     }
     let mut sim_i = 0usize;
     let mut sim_t = 0u32;
-    // `ZK_TAB` (§10.9) : affiche directement l'onglet demandé (0-3) au
-    // bout de 50 itérations — vérifie le rendu de chaque page sans simuler
-    // toute la navigation du groupe.
+    // `ZK_TAB` (§10.9) : affiche directement l'écran demandé (0-6, index
+    // `i18n::S_*`) au bout de 50 itérations — vérifie le rendu de chaque
+    // page sans simuler toute la navigation du groupe.
     let sim_tab: Option<u32> = std::env::var("ZK_TAB").ok().and_then(|s| s.parse().ok());
     let mut iter: u64 = 0;
     loop {
@@ -133,7 +133,7 @@ async fn run() -> Result<()> {
         ui::refresh(&mut session);
         if let Some(t) = sim_tab {
             if iter == 50 {
-                ui::goto_tab(&mut session, t);
+                ui::goto_screen_idx(&mut session, t);
             }
         }
         let next = session.timer_handler();

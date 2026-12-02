@@ -5,8 +5,8 @@
 //! aucun accès à `/dev/fb0`, au clavier ni au réseau : les captures se
 //! font sur la machine de développement.
 //!
-//! Scènes : `library`, `catalog`, `downloads`, `system`, `help`,
-//! `confirm`, `password`.
+//! Scènes : `home`, `library`, `search`, `catalog`, `downloads`, `server`,
+//! `system`, `help`, `confirm`, `password`.
 //! Langue : `--lang fr|en` (défaut `fr`).
 
 use std::io::Write;
@@ -56,9 +56,12 @@ pub struct Args {
 /// Scènes rendables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scene {
+    Home,
     Library,
+    Search,
     Catalog,
     Downloads,
+    Server,
     System,
     Help,
     Confirm,
@@ -68,26 +71,37 @@ pub enum Scene {
 impl Scene {
     fn parse(s: &str) -> Result<Scene> {
         Ok(match s {
+            "home" | "accueil" => Scene::Home,
             "library" | "lib" => Scene::Library,
+            "search" | "recherche" => Scene::Search,
             "catalog" | "cat" => Scene::Catalog,
             "downloads" | "dl" => Scene::Downloads,
+            "server" | "serveur" => Scene::Server,
             "system" | "sys" => Scene::System,
-            "help" => Scene::Help,
+            "help" | "aide" => Scene::Help,
             "confirm" | "poweroff" => Scene::Confirm,
             "password" | "passwd" | "pw" => Scene::Password,
             _ => bail!(
-                "scène inconnue : {s} (library, catalog, downloads, system, help, confirm, password)"
+                "scène inconnue : {s} (home, library, search, catalog, downloads, \
+                 server, system, help, confirm, password)"
             ),
         })
     }
 
-    /// Onglet de base de la scène (0 biblio, 1 catalogue, 2 DL, 3 système).
-    fn tab(self) -> u32 {
+    /// Index d'écran (§13.1, tableaux `i18n::S_*`) affiché par la scène :
+    /// les surcouches s'ouvrent sur leur écran d'origine (l'aide sur
+    /// l'Accueil, la confirmation et le mot de passe sur Système).
+    fn screen(self) -> u32 {
         match self {
-            Scene::Library => 0,
-            Scene::Catalog => 1,
-            Scene::Downloads => 2,
-            Scene::System | Scene::Help | Scene::Confirm | Scene::Password => 3,
+            Scene::Home | Scene::Help => crate::i18n::S_HOME as u32,
+            Scene::Library => crate::i18n::S_LIBRARY as u32,
+            Scene::Search => crate::i18n::S_SEARCH as u32,
+            Scene::Catalog => crate::i18n::S_CATALOG as u32,
+            Scene::Downloads => crate::i18n::S_DOWNLOADS as u32,
+            Scene::Server => crate::i18n::S_SERVER as u32,
+            Scene::System | Scene::Confirm | Scene::Password => {
+                crate::i18n::S_SYSTEM as u32
+            }
         }
     }
 }
@@ -104,7 +118,8 @@ fn usage() -> &'static str {
      \x20 --frames <n>              itérations LVGL avant capture (défaut : 300)\n\
      \x20 --help                    cette aide\n\
      \n\
-     Scènes : library, catalog, downloads, system, help, confirm, password\n"
+     Scènes : home, library, search, catalog, downloads, server, system,\n\
+     \x20       help, confirm, password\n"
 }
 
 /// Analyse les arguments du processus (options de démo **et** options du
@@ -346,10 +361,11 @@ pub fn run(args: Args) -> Result<()> {
     )
     .map_err(|e| anyhow!("Display::create: {e:?}"))?;
 
-    ui::build(&mut session)?;
-
-    // 3. Données de démonstration.
+    // 3. Données de démonstration **avant** la construction : la langue
+    //    doit être posée quand les widgets écrivent leurs textes fixes.
     seed(args.lang);
+
+    ui::build(&mut session)?;
 
     // 4. Boucle LVGL : on laisse la scène se peindre, puis on capture.
     let overlay = matches!(
@@ -360,7 +376,7 @@ pub fn run(args: Args) -> Result<()> {
     loop {
         ui::refresh(&mut session);
         if iter == 30 {
-            ui::goto_tab(&mut session, args.scene.tab());
+            ui::goto_screen_idx(&mut session, args.scene.screen());
         }
         if overlay && iter == 90 {
             // Les surcouches s'ouvrent par `post` (même chemin que le clavier).

@@ -27,8 +27,20 @@ use std::sync::OnceLock;
 
 use lvgl_rust::{Font, sys};
 
-/// Hauteur de police de l'interface (identique à l'ancien `montserrat_14`).
-const SIZE: i32 = 14;
+/// Hauteur de police du **corps** (titres, texte courant) — la famille
+/// compose ses titres en 12 px (`widgets.rs::bar`).
+const SIZE: i32 = 12;
+
+/// Police des lignes de liste : `ROW_H` vaut 18 px (constante zeromount)
+/// et la hauteur de ligne de Noto Sans CJK vaut ≈ 1,45 × le corps — un
+/// 14 px (20 px de ligne) serait rogné, d'où 11 px comme `screens.rs`
+/// de la famille (libellés de rangée).
+const SIZE_ROW: i32 = 11;
+
+/// Petite police (pastilles du bandeau, information de barre de titre,
+/// valeurs à droite) — la famille compose ces zones en 9-10 px
+/// (`widgets.rs::footer`, `screens.rs::draw_rows`).
+const SIZE_SMALL: i32 = 10;
 
 /// Chemins candidats, dans l'ordre (§10.3).
 ///
@@ -46,11 +58,29 @@ const CANDIDATES: [&str; 3] = [
 /// Pointeur de la police créée une fois pour toutes (`0` = aucun chemin).
 /// Un entier : `*mut lv_font_t` n'est pas `Sync`, le stockage brut l'est.
 static FONT: OnceLock<usize> = OnceLock::new();
+/// Idem pour [`small`] (bandeau, information de barre de titre).
+static SMALL: OnceLock<usize> = OnceLock::new();
+/// Idem pour [`row`] (libellés de lignes de liste).
+static ROW: OnceLock<usize> = OnceLock::new();
 
-/// Police de l'interface, ou `None` si aucune police n'a pu être ouverte
-/// (l'application continue avec `LV_FONT_DEFAULT`, accents non rendus).
+/// Police du corps (12 px) : titres et texte courant.
 pub fn ui() -> Option<&'static Font> {
-    let ptr = *FONT.get_or_init(load);
+    font_of(&FONT, SIZE, "corps")
+}
+
+/// Police des lignes de liste (11 px) : libellés, marqueur, journal.
+pub fn row() -> Option<&'static Font> {
+    font_of(&ROW, SIZE_ROW, "ligne")
+}
+
+/// Petite police (10 px) : pastilles de touches et information de barre de
+/// titre — la famille compose ces zones en 9-10 px (`widgets.rs::footer`).
+pub fn small() -> Option<&'static Font> {
+    font_of(&SMALL, SIZE_SMALL, "petite")
+}
+
+fn font_of(cell: &OnceLock<usize>, size: i32, tag: &str) -> Option<&'static Font> {
+    let ptr = *cell.get_or_init(|| load(size, tag));
     if ptr == 0 {
         return None;
     }
@@ -60,7 +90,7 @@ pub fn ui() -> Option<&'static Font> {
 }
 
 /// Crée la première police ouvrable ; `0` si aucune.
-fn load() -> usize {
+fn load(size: i32, tag: &str) -> usize {
     for path in CANDIDATES {
         let Ok(c) = CString::new(path) else { continue };
         // Diagnostic : le fichier est-il accessible depuis Rust ? (avant
@@ -70,12 +100,12 @@ fn load() -> usize {
             .map(|m| m.len())
             .map_err(|e| e.to_string());
         // SAFETY : chemin C valide, LVGL initialisé.
-        let font = unsafe { sys::lv_tiny_ttf_create_file(c.as_ptr(), SIZE) };
-        crate::zlog!("[zk] police {path} : fichier={fichier:?} → {font:p}");
+        let font = unsafe { sys::lv_tiny_ttf_create_file(c.as_ptr(), size) };
+        crate::zlog!("[zk] police {tag}({size}) {path} : fichier={fichier:?} → {font:p}");
         if !font.is_null() {
             return font as usize;
         }
     }
-    crate::zlog!("[zk] aucune police ouvrable → LV_FONT_DEFAULT (tofu accents)");
+    crate::zlog!("[zk] aucune police ouvrable ({tag}) → LV_FONT_DEFAULT (tofu accents)");
     0
 }

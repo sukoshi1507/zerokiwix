@@ -99,4 +99,4 @@ Variables d'environnement — **inactives en usage normal** :
 
 ## Licence
 
-MIT (`LICENSE` à ajouter par le propriétaire).
+MIT, voir [`LICENSE`](LICENSE).

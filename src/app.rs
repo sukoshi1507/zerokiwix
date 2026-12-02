@@ -67,9 +67,11 @@ pub async fn run() {
     }
 
     let server_state = Arc::new(ServerState::default());
+    let port = port();
+    state::PORT.store(port, Ordering::Relaxed);
     let mut server = KiwixServer::new(
         KiwixServer::binary_path(),
-        port(),
+        port,
         2,
         Arc::clone(&server_state),
     );
