@@ -9,9 +9,9 @@ use std::sync::{Mutex, Once};
 use lvgl_rust::sys;
 use zerostack_cardputer3d::chiptune::{self, Track};
 use zerostack_cardputer3d::Rgb;
-use zerostack_fx::player::Player;
-use zerostack_fx::rgb565::Rgb565;
-use zerostack_fx::synth::RATE;
+use zerostack_cardputer3d::player::Player;
+use zerostack_cardputer3d::rgb565::Rgb565;
+use zerostack_cardputer3d::synth::RATE;
 
 use super::{font, theme};
 use crate::music;

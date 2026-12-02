@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use lvgl_rust::sys;
 use zerostack_cardputer3d::demo::fx::{copper, panel};
 use zerostack_cardputer3d::{Camera, Rgb, Surface, mix, v3};
-use zerostack_fx::bounce::{Cube, Stage};
-use zerostack_fx::starfield::Starfield;
-use zerostack_fx::text::clip;
+use zerostack_cardputer3d::demo::bounce::{Cube, Stage};
+use zerostack_cardputer3d::demo::starfield::Starfield;
+use zerostack_cardputer3d::text::clip;
 
 use super::stage::{self, Canvas, Face, H, Tune, Txt, W};
 use super::theme;

@@ -2,13 +2,13 @@
 //! entièrement calculé (aucun échantillon). 16 mesures à 126 bpm en la mineur,
 //! en deux parties de 8, qui bouclent.
 //!
-//! Les voix viennent de [`zerostack_fx::synth`] : mélodie en onde impulsionnelle (25 %) avec écho, arpèges en doubles
+//! Les voix viennent de [`zerostack_cardputer3d::synth`] : mélodie en onde impulsionnelle (25 %) avec écho, arpèges en doubles
 //! croches (12,5 %), basse triangle à 16 paliers, grosse caisse, caisse claire
 //! et charleston au bruit.
 
 use std::sync::OnceLock;
 
-use zerostack_fx::synth::{RATE, add_with_echo, finish, freq, hit, kick, pulse, triangle_bass};
+use zerostack_cardputer3d::synth::{RATE, add_with_echo, finish, freq, hit, kick, pulse, triangle_bass};
 
 pub const BPM: f32 = 126.0;
 pub const BARS: usize = 16;

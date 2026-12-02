@@ -1,124 +1,283 @@
 # Zerokiwix
 
-Lanceur et gestionnaire **Kiwix** autonome pour **Cardputer Zero / Raspberry Pi CM0**
-(Debian ARM, 512 Mo de RAM) — **sans X11/Wayland** : rendu direct dans
-`/dev/fb0`, entrées au clavier physique via `evdev`.
+**Le savoir, même hors ligne.** Zerokiwix télécharge, range et sert des
+encyclopédies [Kiwix](https://kiwix.org) (fichiers `.zim` : Wikipédia,
+Wiktionnaire, Gutenberg, TED…) sur un **M5Stack Cardputer Zero** (Raspberry Pi
+CM0, 512 Mo de RAM, écran 320×170, clavier physique), **sans X11 ni Wayland**.
+Il fait partie de la famille d'applications **ZeroStack**.
 
-- Catalogue **OPDS**, téléchargement `.zim` avec **reprise HTTP Range**,
-  bibliothèque locale, pilotage de `kiwix-serve`.
-- **Aide en démo façon demoscene** (touche `H`) avec musique : scènes
-  enchaînées en rythme, touches et mode d'emploi dans les quatre langues ;
-  `Z`/`C` changent de scène, `M` coupe le son, `Échap` ferme.
-- **Les téléchargements continuent application fermée** : un processus
-  temporaire par fichier (unité `systemd` utilisateur, aucun service
-  permanent), 4 à la fois. Les fichiers incomplets sont relistés au
-  démarrage : `Entrée` met en pause ou reprend, `D` deux fois efface.
-- **Le serveur répond aussi quand on quitte l'écran de Zerokiwix** :
-  `kiwix-serve` tourne dans une unité `systemd` temporaire, arrêtée par
-  « Arrêter » ou en quittant l'application.
-- **Page des téléchargements en 3D** : cubes qui rebondissent en rythme sur un
-  champ d'étoiles, musique chiptune originale (`M` coupe le son).
-- UI **LVGL 9** pilotée **100 % au clavier** (alias `Z`/`C`, `F`/`X`, `;`/`.`
-  pour ne jamais utiliser Fn), bandeau d'aide en bas d'écran.
-- Interface en **français, anglais, japonais et chinois simplifié** (§10 de `coordination.md`), palette Famicom,
-  polices **Noto Sans CJK** via TinyTTF (titres d'articles JA/ZH inclus).
-- `sudo` sur les seules commandes qui l'exigent (extinction, Wi-Fi selon
-  polkit) : mot de passe saisi sur l'appareil, gardé **en mémoire** et vidé.
-  Jamais de règle sudoers.
+![Écrans de Zerokiwix](docs/ecrans.png)
+
+*Accueil, bibliothèque, catalogue, téléchargements, serveur et aide (captures
+produites par le mode démo, avec des données fictives).*
+
+- [Fonctions](#fonctions)
+- [Installation](#installation)
+- [Prise en main](#prise-en-main)
+- [Écrans et touches](#écrans-et-touches)
+- [Fonctionnement](#fonctionnement)
+- [Compilation](#compilation)
+- [Développement et tests](#développement-et-tests)
+- [Arborescence](#arborescence)
+- [Dépannage](#dépannage)
+- [Limites connues](#limites-connues)
+- [Licence](#licence)
+
+## Fonctions
+
+- **Catalogue Kiwix** en ligne (OPDS) : recherche, pagination, filtre de langue.
+- **Téléchargements** de `.zim` avec reprise (HTTP `Range`), vérification de la
+  place libre (64 Mo de marge), 4 à la fois. Ils **continuent application
+  fermée**, et les fichiers incomplets sont relistés à l'ouverture.
+- **Bibliothèque locale** : on coche les fichiers à servir.
+- **Serveur** `kiwix-serve` : lisez depuis le navigateur d'un téléphone ou d'un
+  ordinateur du même réseau. Il répond aussi quand l'écran de Zerokiwix est
+  quitté.
+- **Système** : réseaux Wi-Fi, point d'accès `ZeroKiwix`, extinction.
+- **Quatre langues** : français, anglais, japonais, chinois simplifié (choix
+  mémorisé).
+- **Aide façon demoscene** avec musique, et **page des téléchargements en 3D**
+  avec sa propre musique chiptune.
+- **Sobre** : rendu direct dans le framebuffer (LVGL 9), environ 6 Mo de RAM sur
+  les écrans courants, 10 à 13 Mo avec les démos ou les polices chinoises.
+
+## Installation
+
+Sur le Cardputer Zero (Debian ARM64, Gh0st OS avec APPLaunch) :
+
+1. Téléchargez le paquet `.deb` depuis la page
+   [Releases](https://github.com/sukoshi1507/zerokiwix/releases).
+2. Copiez-le sur la carte, par exemple avec `scp`.
+3. Installez-le avec ses dépendances :
+
+```sh
+sudo apt install ./Zerokiwix_0.9.0_rev1_arm64.deb
+```
+
+Zerokiwix apparaît alors dans le lanceur.
+
+| Dépendance | Rôle |
+|---|---|
+| `kiwix-tools` | `kiwix-serve` |
+| `fonts-noto-cjk` | polices des quatre langues |
+| `network-manager` | Wi-Fi et point d'accès |
+| `curl`, `sudo` | outils système |
+| `pipewire-bin`, `alsa-utils` (recommandés) | musique ; sans eux, l'application est muette |
+
+Désinstallation : `sudo apt remove zerokiwix`. Vos fichiers restent dans
+`~/.local/share/zerokiwix/`.
+
+## Prise en main
+
+1. **Télécharger** : tapez une recherche (ou rien) puis `Entrée` ; dans le
+   catalogue, choisissez la langue en haut, puis `Entrée` sur un fichier.
+2. **Ma bibliothèque** : une fois le fichier complet, cochez-le avec `Entrée`.
+3. **Serveur** : démarrez-le, puis ouvrez l'adresse affichée
+   (`http://<adresse-de-la-carte>:8080`) dans un navigateur du même réseau.
+4. Sans réseau Wi-Fi sous la main : **Système → point d'accès**, puis
+   connectez votre téléphone au réseau `ZeroKiwix`.
+
+> ⚠ Le point d'accès `ZeroKiwix` est **ouvert** (sans mot de passe), et
+> `kiwix-serve` n'a pas d'authentification : toute personne à portée peut s'y
+> connecter et lire les fichiers servis.
+
+## Écrans et touches
+
+Les flèches du Cardputer sont sur la couche `Fn` : des alias évitent de s'en
+servir. Dans un champ de saisie, toutes les lettres redeviennent des lettres.
+
+| Touche | Action |
+|---|---|
+| `F` ou `;` | ligne précédente |
+| `X` ou `.` | ligne suivante |
+| `Z` / `C` | gauche / droite |
+| `Entrée` | choisir |
+| `Échap` | écran précédent ; depuis l'accueil : quitter |
+| `H` | aide |
+
+| Écran | Particularités |
+|---|---|
+| **Accueil** | le nombre de téléchargements à finir est affiché |
+| **Bibliothèque** | `Entrée` coche un fichier ; « Rafraîchir » relit le dossier |
+| **Recherche / Catalogue** | langue en première ligne ; « Précédent » et « Suivant » en bas |
+| **Téléchargements** | `Entrée` pause ou reprise ; `D` **deux fois** efface un fichier incomplet (sur une ligne terminée, la retire seulement) ; `M` son. Le cube rebondit quand ça télécharge, se pose en pause, passe au vert à la fin |
+| **Serveur** | démarrer, arrêter, adresse à ouvrir |
+| **Système** | analyse Wi-Fi, connexion, point d'accès, extinction |
+| **Aide** | `Z`/`C` changent de scène, `M` son, `Échap` ferme |
+
+## Fonctionnement
+
+### Fichiers
+
+Tout est dans `~/.local/share/zerokiwix/` :
+
+| Fichier | Contenu |
+|---|---|
+| `nom.zim` | fichier complet, visible dans la bibliothèque |
+| `nom.zim.part` | données déjà reçues |
+| `nom.zim.job` | adresse et taille, pour reprendre |
+| `nom.zim.status`, `nom.zim.lock` | suivi du processus de téléchargement |
+| `settings` | langue choisie |
+
+Un `.zim` n'apparaît qu'une fois complet : le serveur ne sert jamais un fichier
+tronqué.
+
+### Ce qui reste actif quand on s'en va
+
+Le lanceur **gèle** une application passée en arrière-plan. Les téléchargements
+et le serveur tournent donc à part, dans des **unités systemd temporaires** de
+l'utilisateur. Aucun service permanent n'est installé.
+
+| Action | Téléchargements | Serveur |
+|---|---|---|
+| Passer à une autre application | continuent | continue |
+| Quitter (`Échap` depuis l'accueil) | continuent | s'arrête |
+| Fermeture forcée | continuent | continue, retrouvé à la réouverture |
+| Redémarrage de la carte | en pause, à relancer avec `Entrée` | arrêté |
+
+Pour les voir en ligne de commande :
+
+```sh
+systemctl --user list-units 'run-*' 'zerokiwix-*'
+```
+
+### Droits et sécurité
+
+- L'application tourne en utilisateur normal. `kiwix-serve` n'est jamais lancé
+  avec `sudo`.
+- Seules les opérations qui l'exigent (extinction, point d'accès, Wi-Fi selon
+  la configuration) demandent le mot de passe, **saisi sur l'appareil**, gardé en
+  mémoire le temps de l'opération puis effacé.
+- **Aucune règle sudoers** n'est ajoutée.
+
+## Compilation
+
+Il faut Rust (édition 2024), un compilateur C, `libclang` (génération des
+liaisons LVGL) et, pour la carte, la cible `aarch64-unknown-linux-gnu` avec
+`aarch64-linux-gnu-gcc`. `dpkg-deb` sert à construire le paquet.
+
+```sh
+rustup target add aarch64-unknown-linux-gnu
+
+cargo build                                                  # sur le PC
+cargo test                                                   # tests hors-ligne
+cargo build --release --target aarch64-unknown-linux-gnu     # pour la carte
+./packaging/build-deb.sh                                     # → dist/*.deb
+```
+
+- La carte a une glibc **2.41** : `build-deb.sh` refuse un binaire qui exigerait
+  plus récent (voir `src/compat.rs`).
+- Si `cargo` passe par un gestionnaire de versions qui échoue, mettez
+  `~/.cargo/bin` en tête du `PATH`.
+- L'icône `packaging/icon.png` est versionnée. La régénérer
+  (`tools/make_logo.py`) demande `rsvg-convert` et le dossier de logos de la
+  famille à côté du dépôt.
+
+## Développement et tests
+
+`cargo test` ne touche ni au matériel ni à Internet.
+
+### Mode démo, sans matériel
+
+```sh
+./target/debug/zerokiwix --demo system --lang ja --png /tmp/systeme.png
+./target/debug/zerokiwix --demo help --at 24 --png /tmp/aide.png
+```
+
+Scènes : `home`, `library`, `search`, `catalog`, `downloads`, `server`,
+`system`, `help`, `confirm`, `password`. `--lang fr|en|ja|zh` choisit la langue,
+`--at <secondes>` fige les animations, `--help` liste tous les arguments.
+
+### Variables d'environnement (inactives en usage normal)
+
+| Variable | Rôle |
+|---|---|
+| `ZK_DEBUG=1` | traces |
+| `ZK_KEYS=9,9,10` | injecte des codes de touches LVGL |
+| `ZK_TAB=0..6` | ouvre directement un écran |
+| `ZK_FB` | framebuffer (défaut `/dev/fb0`) |
+| `ZK_LIB` | dossier des `.zim` |
+| `ZK_PORT` | port du serveur (défaut 8080) |
+| `ZK_CONFIG` | fichier des réglages |
+
+### Architecture
+
+```
+clavier (evdev) ─▶ LVGL ─▶ file de commandes ─▶ tâche tokio (app.rs)
+                    ▲                               │
+                    └────── file de messages ◀──────┤
+                                                    ├─▶ zerokiwix --worker (un par fichier)
+                                                    └─▶ kiwix-serve (unité temporaire)
+```
+
+Seul `ui::refresh` modifie les widgets. Tous les textes passent par `i18n.rs`,
+toutes les couleurs par `ui/theme.rs`.
+
+Le moteur 3D, les effets et le synthétiseur viennent de la crate commune
+[`zerostack-cardputer3d`](https://github.com/sukoshi1507/zerostack-cardputer3d)
+(`v0.3.0`). Un effet réutilisable doit y être ajouté, pas ici.
+
+`coordination.md` est le journal du projet : choix techniques, règles de la
+famille, pièges connus et ce qui a été vérifié sur l'appareil.
 
 ## Arborescence
 
 ```
 zerokiwix/
 ├── Cargo.toml
-├── .cargo/config.toml        # env DEP_LV_CONFIG_PATH + linkers croisés ARM
-├── lv_conf/lv_conf.h         # configuration LVGL (mémoire 512 Ko, logs)
-├── coordination.md           # fichier de coordination inter-LLM (§10 = règles famille)
-├── crates/
-│   └── zerostack-fx/         # effets et son réutilisables (voir son README)
-├── packaging/
-│   ├── build-deb.sh          # paquet APPLaunch (§10.6) → dist/
-│   └── icon.png              # généré par tools/make_logo.py (§10.1)
-├── tools/
-│   └── make_logo.py          # logo famille (livre + zéro barré, rose #ff5fa2)
+├── .cargo/config.toml        # configuration LVGL et éditeur de liens ARM
+├── lv_conf/lv_conf.h         # options de LVGL
+├── coordination.md           # journal et règles du projet
+├── docs/ecrans.png           # captures du mode démo
+├── packaging/                # build-deb.sh, icône
+├── tools/make_logo.py        # logo de la famille
 └── src/
-    ├── main.rs               # args (--demo/--png/--lang/--sudo), init, boucle timer
-    ├── app.rs                # drain des Cmd, tiques 1 s / 500 ms, kiwix-serve
-    ├── state.rs              # Cmd / UiMsg + files + état partagé
-    ├── i18n.rs               # tous les textes FR/EN/JA/ZH (jamais de texte en dur)
-    ├── demo.rs               # mode démo sans matériel → PNG (§10.9)
+    ├── main.rs               # démarrage, boucle LVGL, mode --worker
+    ├── app.rs                # tâche de fond : commandes, suivi, système
+    ├── state.rs              # commandes, messages, état partagé
+    ├── i18n.rs               # tous les textes (FR, EN, JA, ZH)
+    ├── settings.rs           # réglages mémorisés
+    ├── demo.rs               # captures sans matériel
     ├── music.rs              # partition du morceau des téléchargements
-    ├── compat.rs             # atan2f local (glibc de la carte plus ancienne)
-    ├── sudo.rs               # sudo -S -k, NoNewPrivs, vidage du mot de passe (§10.5)
-    ├── ui/
-    │   ├── mod.rs            # 4 pages + surcouches (aide, confirmation, mot de passe)
-    │   ├── theme.rs          # palette Famicom, styles, bandeau d'aide (§10.2)
-    │   ├── font.rs           # TinyTTF sur Noto Sans CJK (§10.3)
-    │   ├── stage.rs          # canevas plein écran, textes et bande-son des démos
-    │   ├── intro.rs          # l'aide en démo
-    │   ├── dlshow.rs         # les téléchargements en 3D
-    │   └── (keyboard alias §10.4 dans hal/keyboard.rs)
-    ├── hal/
-    │   ├── display.rs        # driver Flush LVGL → mmap /dev/fb0 (RGB565)
-    │   └── keyboard.rs       # thread evdev → codes LVGL + alias clavier
-    ├── catalog/opds.rs       # parseur OPDS streaming (quick-xml)
-    ├── download/manager.rs   # streaming reqwest + reprise Range (blocs 32 Ko)
-    ├── download/jobs.rs      # processus détachés, fichiers de suivi, liste
-    ├── library/              # scan local des .zim
-    ├── server/               # supervision kiwix-serve (tokio::process)
-    └── system/               # meminfo, nmcli, point d'accès (NM shared), ip, poweroff
+    ├── compat.rs             # compatibilité glibc de la carte
+    ├── sudo.rs               # élévation ponctuelle
+    ├── catalog/opds.rs       # catalogue Kiwix lu en flux
+    ├── download/manager.rs   # transfert HTTP et reprise
+    ├── download/jobs.rs      # processus détachés et liste
+    ├── library/              # fichiers .zim locaux
+    ├── server/               # kiwix-serve
+    ├── system/               # mémoire, Wi-Fi, point d'accès, extinction
+    ├── hal/                  # framebuffer et clavier
+    └── ui/
+        ├── mod.rs            # écrans, navigation, surcouches
+        ├── theme.rs          # palette et styles
+        ├── font.rs           # Noto Sans CJK
+        ├── stage.rs          # canevas plein écran et bande-son
+        ├── intro.rs          # aide en démo
+        └── dlshow.rs         # téléchargements en 3D
 ```
 
-## Compilation
+## Dépannage
 
-```sh
-export PATH="$HOME/.cargo/bin:$PATH"   # les shims mise sont cassés sans ça
-
-cargo build            # natif (développement)
-cargo test             # tests hors-ligne (application et zerostack-fx)
-cargo build --release --target aarch64-unknown-linux-gnu
-file target/aarch64-unknown-linux-gnu/release/zerokiwix   # ELF ARM64 strié ≈ 3,2 Mo
-
-./packaging/build-deb.sh    # → dist/Zerokiwix_<version>_rev1_arm64.deb
-python3 tools/make_logo.py  # régénère les PNG + packaging/icon.png (besoin de rsvg-convert)
-```
-
-Le binaire cible : **< 30 Mo en RSS** (mesuré 5,7 Mo avec polices chargées,
-budget ferme).
-
-## Exécution
-
-```sh
-./zerokiwix                      # normal (lancé par APPLaunch, --sudo sudo)
-./zerokiwix --help               # tous les arguments
-
-# Sans matériel (§10.9) : rend un écran dans un PNG
-./zerokiwix --demo system --lang fr --png /tmp/system.png
-./zerokiwix --demo help --at 24 --png /tmp/aide.png      # instant de la démo
-```
-
-Variables d'environnement — **inactives en usage normal** :
-
-| Variable | Rôle |
+| Symptôme | Piste |
 |---|---|
-| `ZK_DEBUG=1` | traces `println!` (macro `zlog!`) |
-| `ZK_KEYS=9,9,9` | injection de codes LVGL comme la thread evdev |
-| `ZK_TAB=0..3` | force l'onglet affiché |
-| `ZK_FB` | chemin du framebuffer (défaut `/dev/fb0`) |
-| `ZK_LIB` | dossier des `.zim` |
-| `ZK_PORT` | port HTTP de `kiwix-serve` (défaut 8080) |
-| `ZK_CONFIG` | fichier des réglages (langue), défaut `~/.local/share/zerokiwix/settings` |
+| Le serveur est « ON » mais la page ne répond pas | même réseau ? adresse et port affichés sur l'écran Serveur ; une ancienne version restée ouverte peut occuper le port 8080 |
+| « Cette édition n'est plus au catalogue » | un vieux fichier incomplet a été remplacé par une édition plus récente : `D` deux fois, puis retéléchargez |
+| Téléchargement refusé | place insuffisante sur la carte SD (64 Mo de marge exigés), ou 4 déjà actifs |
+| Pas de son | touche `M` ; vérifiez `pw-cat` ou `aplay` et le volume du système |
+| Le mot de passe ne sert à rien | l'application tourne dans une sandbox qui interdit `sudo` : lancez-la depuis APPLaunch |
 
-## Tests
+## Limites connues
 
-- `cargo test` : hors-ligne uniquement (OPDS, reprise, bibliothèque, sudo,
-  séquences NM, clavier).
-- `--demo <scène> --png` : contrôle visuel de chaque écran **en quatre langues** (`--lang fr|en|ja|zh`) sans
-  appareil. Scènes : `library`, `catalog`, `downloads`, `system`, `help`,
-  `confirm`, `password`.
-- Sur l'appareil : voir la section « Tests appareil » de `coordination.md` —
-  elle dit explicitement ce qui **n'a pas** été vérifié.
+- La connexion Wi-Fi depuis l'écran Système ne demande pas de clé : seuls les
+  réseaux ouverts ou déjà enregistrés fonctionnent.
+- La saisie en japonais ou en chinois n'est pas prise en charge.
+- Quelques détails techniques d'erreur restent en français.
+- Les téléchargements ne reprennent pas seuls après un redémarrage.
+- Version 0.9 : testée sur un seul appareil.
 
 ## Licence
 
-MIT, voir [`LICENSE`](LICENSE).
+[MIT](LICENSE) © 2026 sukoshi1507. Les contenus téléchargés (Wikipédia et
+autres) restent sous leurs propres licences. Zerokiwix n'est pas affilié au
+projet Kiwix.

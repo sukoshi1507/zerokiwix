@@ -2135,7 +2135,7 @@ checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 
 [[package]]
 name = "zerokiwix"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2149,20 +2149,12 @@ dependencies = [
  "tokio",
  "tokio-util",
  "zerostack-cardputer3d",
- "zerostack-fx",
 ]
 
 [[package]]
 name = "zerostack-cardputer3d"
-version = "0.2.0"
-source = "git+https://github.com/sukoshi1507/zerostack-cardputer3d?tag=v0.2.0#a847cd8346afed4321e8a7296aa4c023d9141b42"
-
-[[package]]
-name = "zerostack-fx"
-version = "0.1.0"
-dependencies = [
- "zerostack-cardputer3d",
-]
+version = "0.3.0"
+source = "git+https://github.com/sukoshi1507/zerostack-cardputer3d?tag=v0.3.0#fc0c72d3a9fea25af8796290022ae689b77675ac"
 
 [[package]]
 name = "zerotrie"
