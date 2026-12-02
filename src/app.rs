@@ -10,10 +10,11 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::catalog::opds::{CatalogItem, OpdsClient};
-use crate::download::manager::{Download, Progress, dest_for};
+use crate::download::manager::{Download, NoSpace, Progress, dest_for};
 use crate::i18n;
-use crate::library;
+use crate::library::{self, human_size};
 use crate::server::{KiwixServer, ServerState};
+use crate::settings;
 use crate::state::{
     self, Cmd, RootPending, UiMsg, CATALOG, IP, LANG, LAST_QUERY, LIBRARY, MEM_KB, PAGE,
     ROOT_PENDING, SERVER_RUNNING, WIFI_NETS,
@@ -51,7 +52,7 @@ pub async fn run() {
     let http = match reqwest::Client::builder().user_agent("zerokiwix/0.1").build() {
         Ok(c) => c,
         Err(err) => {
-            state::push_msg(UiMsg::Log(format!("HTTP : {err}")));
+            state::push_msg(UiMsg::Log(format!("HTTP: {err}")));
             return;
         }
     };
@@ -60,10 +61,8 @@ pub async fn run() {
         std::env::var("ZK_LIB").map_or_else(|_| default_lib_dir(), PathBuf::from);
     // Créé dès le démarrage (installation fraîche : il n'existe pas encore).
     if let Err(err) = std::fs::create_dir_all(&lib_dir) {
-        state::push_msg(UiMsg::Log(format!(
-            "Bibliothèque : {err} ({})",
-            lib_dir.display()
-        )));
+        let detail = format!("{err} ({})", lib_dir.display());
+        state::push_msg(UiMsg::Log(i18n::err_library(&detail)));
     }
 
     let server_state = Arc::new(ServerState::default());
@@ -120,11 +119,15 @@ pub async fn run() {
                     }
                 }
                 Cmd::ToggleLang => {
-                    let lang = if LANG.load(Ordering::Relaxed) == 0 { 1 } else { 0 };
-                    LANG.store(lang, Ordering::Relaxed);
+                    let lang = (LANG.load(Ordering::Relaxed) + 1) % i18n::Lang::ALL.len() as u8;
+                    state::set_lang(lang);
                     state::push_msg(UiMsg::Lang(lang));
+                    if let Some(Err(err)) = settings::path().map(|p| settings::save_lang(&p, lang)) {
+                        state::push_msg(UiMsg::Log(i18n::settings_failed(&err.to_string())));
+                    }
+                    // Autre langue, autre liste : on repart de la première page.
                     if let Some(opds) = &opds {
-                        do_search(opds, PAGE.load(Ordering::Relaxed) as usize).await;
+                        do_search(opds, 0).await;
                     }
                 }
                 Cmd::DownloadRow(i) => start_download(&mut slots, &http, &lib_dir, i as usize),
@@ -150,7 +153,7 @@ pub async fn run() {
                 state::push_msg(UiMsg::Mem(kb));
             }
             if let Err(err) = server.supervise().await {
-                state::push_msg(UiMsg::Log(format!("serveur : {err:#}")));
+                state::push_msg(UiMsg::Log(i18n::err_server(&format!("{err:#}"))));
             }
             let running = server.is_running();
             SERVER_RUNNING.store(running, Ordering::Relaxed);
@@ -210,14 +213,14 @@ fn refresh_library(dir: &Path) {
             }
             state::push_msg(UiMsg::Library(entries));
         }
-        Err(err) => state::push_msg(UiMsg::Log(format!("Bibliothèque : {err:#}"))),
+        Err(err) => state::push_msg(UiMsg::Log(i18n::err_library(&format!("{err:#}")))),
     }
 }
 
 /// Interroge le catalogue OPDS (streaming, pagination).
 async fn do_search(opds: &OpdsClient, page: usize) {
     let (q, lang_code) = LAST_QUERY.lock().map(|g| g.clone()).unwrap_or_default();
-    let lang = if lang_code == 0 { "fra" } else { "eng" };
+    let lang = i18n::Lang::from_index(lang_code).catalog();
     let query = if q.trim().is_empty() { None } else { Some(q.as_str()) };
 
     match opds.search(query, Some(lang), page * PAGE_SIZE, PAGE_SIZE).await {
@@ -228,7 +231,7 @@ async fn do_search(opds: &OpdsClient, page: usize) {
             }
             state::push_msg(UiMsg::Catalog { items, page });
         }
-        Err(err) => state::push_msg(UiMsg::Log(format!("Catalogue : {err:#}"))),
+        Err(err) => state::push_msg(UiMsg::Log(i18n::err_catalog(&format!("{err:#}")))),
     }
 }
 
@@ -241,22 +244,23 @@ fn start_download(
 ) {
     let item: Option<CatalogItem> = CATALOG.lock().ok().and_then(|c| c.get(row).cloned());
     let Some(item) = item else {
-        state::push_msg(UiMsg::Log("Résultat introuvable".into()));
+        state::push_msg(UiMsg::Log(i18n::result_missing().into()));
         return;
     };
-    let Some(idx) = slots.iter().position(|s| s.is_none()) else {
-        state::push_msg(UiMsg::Log("4 téléchargements maximum".into()));
-        return;
-    };
-
     let name = zim_name(&item);
-    // Double appui sur la même ligne : le même fichier serait écrit par
-    // deux tâches (deux `File` en append → contenu entrelacé, ZIM corrompu).
-    if slots.iter().flatten().any(|s| s.name == name) {
-        state::push_msg(UiMsg::Log(format!("Déjà en cours : {name}")));
-        return;
-    }
-    let dl = Download::new(item.download_url.clone(), dest_for(lib_dir, &name));
+    let idx = match pick_slot(slots, &name) {
+        Ok(idx) => idx,
+        Err(SlotRefusal::Busy) => {
+            state::push_msg(UiMsg::Log(i18n::already_running(&name)));
+            return;
+        }
+        Err(SlotRefusal::Full) => {
+            state::push_msg(UiMsg::Log(i18n::max_downloads().into()));
+            return;
+        }
+    };
+    let mut dl = Download::new(item.download_url.clone(), dest_for(lib_dir, &name));
+    dl.expected = item.size;
     let prog = Arc::clone(&dl.progress);
     let http = http.clone();
     let dir = lib_dir.to_path_buf();
@@ -277,12 +281,49 @@ fn start_download(
     tokio::spawn(async move {
         if let Err(err) = dl.run(http).await {
             prog.error.store(true, Ordering::Relaxed);
-            state::push_msg(UiMsg::Log(format!("Téléchargement : {err:#}")));
+            let msg = match err.downcast_ref::<NoSpace>() {
+                Some(n) => i18n::no_space(&human_size(n.need), &human_size(n.free)),
+                None => i18n::err_download(&format!("{err:#}")),
+            };
+            state::push_msg(UiMsg::Log(msg));
         } else {
             // Le fichier est complet : la bibliothèque s'actualise seule.
             refresh_library(&dir);
         }
     });
+}
+
+/// Pourquoi aucun emplacement n'est attribué.
+#[derive(Debug, PartialEq, Eq)]
+enum SlotRefusal {
+    /// Ce fichier est en cours : deux tâches en append le corrompraient.
+    Busy,
+    /// Les emplacements sont tous actifs.
+    Full,
+}
+
+/// Choisit l'emplacement d'un nouveau téléchargement. Un emplacement dont la
+/// tâche est terminée ou en erreur se réutilise : sans cela, on ne pourrait
+/// jamais réessayer après avoir libéré de la place.
+fn pick_slot(slots: &[Option<Slot>], name: &str) -> Result<usize, SlotRefusal> {
+    let over = |s: &Slot| {
+        s.prog.error.load(Ordering::Relaxed) || s.prog.finished.load(Ordering::Relaxed)
+    };
+    // Le même fichier garde son emplacement.
+    if let Some(i) = slots
+        .iter()
+        .position(|s| s.as_ref().is_some_and(|s| s.name == name))
+    {
+        return match &slots[i] {
+            Some(s) if !over(s) => Err(SlotRefusal::Busy),
+            _ => Ok(i),
+        };
+    }
+    slots
+        .iter()
+        .position(|s| s.is_none())
+        .or_else(|| slots.iter().position(|s| s.as_ref().is_some_and(over)))
+        .ok_or(SlotRefusal::Full)
 }
 
 /// Nom de fichier local déduit de l'URL du catalogue.
@@ -315,7 +356,7 @@ async fn start_server(server: &mut KiwixServer) {
         .map(|l| l.iter().filter(|e| e.selected).map(|e| e.path.clone()).collect())
         .unwrap_or_default();
     if zims.is_empty() {
-        state::push_msg(UiMsg::Log("Aucun ZIM sélectionné".into()));
+        state::push_msg(UiMsg::Log(i18n::no_zim_selected().into()));
         return;
     }
     server.set_zims(zims);
@@ -328,13 +369,13 @@ async fn start_server(server: &mut KiwixServer) {
             }
             state::push_msg(UiMsg::Server { running: true, ip });
         }
-        Err(err) => state::push_msg(UiMsg::Log(format!("Démarrage : {err:#}"))),
+        Err(err) => state::push_msg(UiMsg::Log(i18n::err_start(&format!("{err:#}")))),
     }
 }
 
 async fn stop_server(server: &mut KiwixServer) {
     if let Err(err) = server.stop().await {
-        state::push_msg(UiMsg::Log(format!("Arrêt : {err:#}")));
+        state::push_msg(UiMsg::Log(i18n::err_stop(&format!("{err:#}"))));
     }
     SERVER_RUNNING.store(false, Ordering::Relaxed);
     let ip = system::local_ip(None).unwrap_or_default();
@@ -350,8 +391,8 @@ async fn wifi_scan() {
             }
             state::push_msg(UiMsg::Wifi(nets));
         }
-        Ok(Err(err)) => state::push_msg(UiMsg::Log(format!("Scan Wi-Fi : {err:#}"))),
-        Err(err) => state::push_msg(UiMsg::Log(format!("Scan Wi-Fi : {err}"))),
+        Ok(Err(err)) => state::push_msg(UiMsg::Log(i18n::err_wifi_scan(&format!("{err:#}")))),
+        Err(err) => state::push_msg(UiMsg::Log(i18n::err_wifi_scan(&err.to_string()))),
     }
 }
 
@@ -379,9 +420,9 @@ async fn wifi_connect(index: usize) {
     }
 
     let msg = match res {
-        Ok(Ok(())) => format!("Connecté à {ssid}"),
-        Ok(Err(err)) => format!("Connexion : {err:#}"),
-        Err(err) => format!("Connexion : {err}"),
+        Ok(Ok(())) => i18n::connected(&ssid),
+        Ok(Err(err)) => i18n::err_wifi(&format!("{err:#}")),
+        Err(err) => i18n::err_wifi(&err.to_string()),
     };
     state::push_msg(UiMsg::Log(msg));
 }
@@ -394,8 +435,8 @@ async fn power_off() {
     if system::is_root() {
         match tokio::task::spawn_blocking(system::poweroff).await {
             Ok(Ok(())) => {}
-            Ok(Err(err)) => state::push_msg(UiMsg::Log(format!("Arrêt : {err:#}"))),
-            Err(err) => state::push_msg(UiMsg::Log(format!("Arrêt : {err}"))),
+            Ok(Err(err)) => state::push_msg(UiMsg::Log(i18n::err_stop(&format!("{err:#}")))),
+            Err(err) => state::push_msg(UiMsg::Log(i18n::err_stop(&err.to_string()))),
         }
         return;
     }
@@ -474,7 +515,7 @@ async fn root_run() {
     // `con up` vs `con down` : dit si la séquence active le point d'accès.
     let seq_up = seq.iter().flatten().any(|s| s == "up");
     let res = tokio::task::spawn_blocking(move || {
-        let mut outcome = sudo::Outcome::Failed("aucune réponse".into());
+        let mut outcome = sudo::Outcome::Failed(i18n::no_answer().into());
         for argv in &seq {
             let mut step = pw.clone();
             let refs: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
@@ -484,7 +525,7 @@ async fn root_run() {
             }
             outcome = job
                 .result
-                .unwrap_or_else(|| sudo::Outcome::Failed("aucune réponse".into()));
+                .unwrap_or_else(|| sudo::Outcome::Failed(i18n::no_answer().into()));
             if !matches!(outcome, sudo::Outcome::Ok) {
                 break;
             }
@@ -500,7 +541,7 @@ async fn root_run() {
     match outcome {
         sudo::Outcome::Ok => {
             let msg = match pending {
-                RootPending::Wifi(ssid) => format!("Connecté à {ssid}"),
+                RootPending::Wifi(ssid) => i18n::connected(&ssid),
                 RootPending::Seq(_) if seq_up => i18n::hotspot_on(system::HOTSPOT_SSID),
                 RootPending::Seq(_) => i18n::hotspot_off().to_string(),
                 RootPending::PowerOff => String::new(),
@@ -528,5 +569,29 @@ async fn root_run() {
 fn clear_pending() {
     if let Ok(mut p) = ROOT_PENDING.lock() {
         *p = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slot(name: &str) -> Option<Slot> {
+        Some(Slot { name: name.into(), prog: Arc::new(Progress::default()) })
+    }
+
+    #[test]
+    fn a_failed_or_finished_slot_can_be_used_again() {
+        let slots = vec![slot("a"), slot("b")];
+        assert_eq!(pick_slot(&slots, "a"), Err(SlotRefusal::Busy));
+        assert_eq!(pick_slot(&slots, "c"), Err(SlotRefusal::Full));
+        slots[1].as_ref().unwrap().prog.error.store(true, Ordering::Relaxed);
+        assert_eq!(pick_slot(&slots, "b"), Ok(1), "réessai du même fichier");
+        assert_eq!(pick_slot(&slots, "c"), Ok(1));
+        slots[0].as_ref().unwrap().prog.finished.store(true, Ordering::Relaxed);
+        assert_eq!(pick_slot(&slots, "a"), Ok(0));
+        // Un emplacement vide passe avant l'historique.
+        let slots = vec![slots.into_iter().nth(1).unwrap(), None];
+        assert_eq!(pick_slot(&slots, "c"), Ok(1));
     }
 }

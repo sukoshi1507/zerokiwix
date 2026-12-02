@@ -12,6 +12,7 @@ mod i18n;
 mod library;
 #[allow(dead_code)]
 mod server;
+mod settings;
 mod state;
 mod sudo;
 #[allow(dead_code)]
@@ -19,7 +20,7 @@ mod system;
 mod ui;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use lvgl_rust::{LvglAccess, init, tick_inc};
@@ -85,7 +86,11 @@ async fn run() -> Result<()> {
     crate::zlog!("[zk] phase: evdev");
     let _evdev_threads = hal::spawn_keyboard(Arc::clone(&key_state));
 
-    // 4. Interface + backend
+    // 4. Interface + backend. La langue mémorisée est posée **avant** la
+    //    construction : les widgets écrivent leurs textes fixes avec elle.
+    if let Some(p) = settings::path() {
+        state::set_lang(settings::load_lang(&p));
+    }
     crate::zlog!("[zk] phase: build");
     ui::build(&mut session)?;
     crate::zlog!("[zk] build OK");
@@ -105,29 +110,34 @@ async fn run() -> Result<()> {
         crate::zlog!("[zk] ZK_KEYS : {sim_keys:?}");
     }
     let mut sim_i = 0usize;
-    let mut sim_t = 0u32;
+    // Depuis quand la touche courante est dans son état (`true` = enfoncée).
+    let mut sim_t: Option<(Instant, bool)> = None;
+    const SIM_PRESS: Duration = Duration::from_millis(150);
+    const SIM_RELEASE: Duration = Duration::from_millis(350);
     // `ZK_TAB` (§10.9) : affiche directement l'écran demandé (0-6, index
     // `i18n::S_*`) au bout de 50 itérations — vérifie le rendu de chaque
     // page sans simuler toute la navigation du groupe.
     let sim_tab: Option<u32> = std::env::var("ZK_TAB").ok().and_then(|s| s.parse().ok());
     let mut iter: u64 = 0;
     loop {
-        // Injection simulee : 10 itérations appui, 10 relachement.
+        // Injection simulée : appui puis relâchement, mesurés en **temps**.
+        // Des itérations de 1 ms feraient durer un état moins qu'une lecture
+        // LVGL (33 ms) : des touches se perdraient ou fusionneraient.
         if sim_i < sim_keys.len() {
             match sim_t {
-                0 => {
+                None => {
                     key_state.set(sim_keys[sim_i], true);
-                    sim_t = 1;
+                    sim_t = Some((Instant::now(), true));
                 }
-                10 => {
+                Some((since, true)) if since.elapsed() >= SIM_PRESS => {
                     key_state.set(0, false);
-                    sim_t = 11;
+                    sim_t = Some((Instant::now(), false));
                 }
-                11 => {
+                Some((since, false)) if since.elapsed() >= SIM_RELEASE => {
                     sim_i += 1;
-                    sim_t = 0;
+                    sim_t = None;
                 }
-                _ => sim_t += 1,
+                _ => {}
             }
         }
         ui::refresh(&mut session);

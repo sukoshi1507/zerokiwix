@@ -1,32 +1,68 @@
-//! Chaînes de l'interface : **FR et EN**, un seul module (§10.3).
+//! Chaînes de l'interface : **FR, EN, JA et ZH-Hans**, un seul module (§10.3).
 //!
 //! Règle de la famille : jamais de texte en dur dans un écran — tout passe
-//! par ici. La langue est [`crate::state::LANG`] (`0` = fra, `1` = eng),
-//! basculée par `Cmd::ToggleLang` depuis l'écran Catalogue.
+//! par ici. La langue est [`crate::state::LANG`] (index de [`Lang`]), basculée
+//! par `Cmd::ToggleLang` depuis l'écran Catalogue.
 //!
-//! Les fonctions sans argument renvoient `&'static str` ; celles qui
-//! interporent un nombre ou un nom renvoient `String` (l'ordre des mots
-//! diffère entre les deux langues, on ne peut pas se contenter d'un
-//! gabarit commun).
+//! Les textes fixes sont donnés à [`t`] dans l'ordre FR, EN, JA, ZH. Ceux
+//! qui interpolent un nombre ou un nom renvoient `String` (l'ordre des mots
+//! diffère d'une langue à l'autre).
 
 use std::sync::atomic::Ordering;
 
 use crate::state::LANG;
 
-/// Langue courante, déduite de l'état partagé.
+/// Langue de l'interface ; la valeur numérique est celle de [`LANG`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     Fr,
     En,
+    Ja,
+    Zh,
+}
+
+impl Lang {
+    pub const ALL: [Lang; 4] = [Lang::Fr, Lang::En, Lang::Ja, Lang::Zh];
+
+    /// Langue d'index `i` ; français si l'index est inconnu.
+    pub fn from_index(i: u8) -> Lang {
+        Self::ALL.get(i as usize).copied().unwrap_or(Lang::Fr)
+    }
+
+    /// Code court (réglages, `--lang`).
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::Fr => "fr",
+            Lang::En => "en",
+            Lang::Ja => "ja",
+            Lang::Zh => "zh",
+        }
+    }
+
+    /// Code de langue du catalogue OPDS (ISO 639-3).
+    pub fn catalog(self) -> &'static str {
+        match self {
+            Lang::Fr => "fra",
+            Lang::En => "eng",
+            Lang::Ja => "jpn",
+            Lang::Zh => "zho",
+        }
+    }
+
+    /// Reconnaît un code court ou un code de catalogue.
+    pub fn parse(s: &str) -> Option<Lang> {
+        Self::ALL.into_iter().find(|l| l.code() == s || l.catalog() == s)
+    }
 }
 
 /// Langue active (lecture de [`crate::state::LANG`]).
 pub fn lang() -> Lang {
-    if LANG.load(Ordering::Relaxed) == 0 {
-        Lang::Fr
-    } else {
-        Lang::En
-    }
+    Lang::from_index(LANG.load(Ordering::Relaxed))
+}
+
+/// Choisit le texte de la langue active (ordre FR, EN, JA, ZH).
+fn t(all: [&'static str; 4]) -> &'static str {
+    all[lang() as usize]
 }
 
 /// Nombre d'écrans de l'application (§13.1 : un écran = un seul but).
@@ -43,21 +79,14 @@ pub const S_SYSTEM: usize = 6;
 
 /// Titre d'un écran (affiché à gauche dans la barre de titre, §13.1 règle 1).
 pub fn screen_title(s: usize) -> &'static str {
-    match (lang(), s) {
-        (Lang::Fr, S_HOME) => "Zerokiwix",
-        (Lang::Fr, S_LIBRARY) => "Bibliothèque",
-        (Lang::Fr, S_SEARCH) => "Recherche",
-        (Lang::Fr, S_CATALOG) => "Catalogue",
-        (Lang::Fr, S_DOWNLOADS) => "Téléchargements",
-        (Lang::Fr, S_SERVER) => "Serveur",
-        (Lang::Fr, _) => "Système",
-        (Lang::En, S_HOME) => "Zerokiwix",
-        (Lang::En, S_LIBRARY) => "Library",
-        (Lang::En, S_SEARCH) => "Search",
-        (Lang::En, S_CATALOG) => "Catalog",
-        (Lang::En, S_DOWNLOADS) => "Downloads",
-        (Lang::En, S_SERVER) => "Server",
-        (Lang::En, _) => "System",
+    match s {
+        S_HOME => "Zerokiwix",
+        S_LIBRARY => t(["Bibliothèque", "Library", "ライブラリ", "书库"]),
+        S_SEARCH => t(["Recherche", "Search", "検索", "搜索"]),
+        S_CATALOG => t(["Catalogue", "Catalog", "カタログ", "目录"]),
+        S_DOWNLOADS => t(["Téléchargements", "Downloads", "ダウンロード", "下载"]),
+        S_SERVER => t(["Serveur", "Server", "サーバー", "服务器"]),
+        _ => t(["Système", "System", "システム", "系统"]),
     }
 }
 
@@ -68,35 +97,25 @@ pub fn home_library(count: usize) -> String {
     match lang() {
         Lang::Fr => format!("Ma bibliothèque ({count})"),
         Lang::En => format!("My library ({count})"),
+        Lang::Ja => format!("マイライブラリ（{count}）"),
+        Lang::Zh => format!("我的书库（{count}）"),
     }
 }
 
 pub fn home_download() -> &'static str {
-    match lang() {
-        Lang::Fr => "Télécharger",
-        Lang::En => "Download",
-    }
+    t(["Télécharger", "Download", "ダウンロードする", "下载内容"])
 }
 
 pub fn home_downloads() -> &'static str {
-    match lang() {
-        Lang::Fr => "Téléchargements",
-        Lang::En => "Downloads",
-    }
+    t(["Téléchargements", "Downloads", "ダウンロード一覧", "下载列表"])
 }
 
 pub fn home_server() -> &'static str {
-    match lang() {
-        Lang::Fr => "Serveur",
-        Lang::En => "Server",
-    }
+    t(["Serveur", "Server", "サーバー", "服务器"])
 }
 
 pub fn home_system() -> &'static str {
-    match lang() {
-        Lang::Fr => "Système",
-        Lang::En => "System",
-    }
+    t(["Système", "System", "システム", "系统"])
 }
 
 // --- Bandeau de pastilles (§13.1 règle 2) ----------------------------------
@@ -106,64 +125,48 @@ pub const PILL_COUNT: usize = 4;
 
 /// Raccourci encadré de la pastille `i` (`F/X`, `Entrée`…).
 pub fn pill_key(i: usize) -> &'static str {
-    match (lang(), i) {
-        (Lang::Fr, 0) => "F/X",
-        (Lang::Fr, 1) => "Entrée",
-        (Lang::Fr, 2) => "H",
-        (Lang::Fr, _) => "Échap",
-        (Lang::En, 0) => "F/X",
-        (Lang::En, 1) => "Enter",
-        (Lang::En, 2) => "H",
-        (Lang::En, _) => "Esc",
+    match i {
+        0 => "F/X",
+        1 => t(["Entrée", "Enter", "Enter", "Enter"]),
+        2 => "H",
+        _ => t(["Échap", "Esc", "Esc", "Esc"]),
     }
 }
 
 /// Mot en texte secondaire à droite du raccourci (`déplacer`, `choisir`…).
 pub fn pill_label(i: usize) -> &'static str {
-    match (lang(), i) {
-        (Lang::Fr, 0) => "déplacer",
-        (Lang::Fr, 1) => "choisir",
-        (Lang::Fr, 2) => "aide",
-        (Lang::Fr, _) => "retour",
-        (Lang::En, 0) => "move",
-        (Lang::En, 1) => "select",
-        (Lang::En, 2) => "help",
-        (Lang::En, _) => "back",
+    match i {
+        0 => t(["déplacer", "move", "移動", "移动"]),
+        1 => t(["choisir", "select", "決定", "选择"]),
+        2 => t(["aide", "help", "ヘルプ", "帮助"]),
+        _ => t(["retour", "back", "戻る", "返回"]),
     }
 }
 
 // --- Bibliothèque ---------------------------------------------------------
 
 pub fn lib_empty() -> &'static str {
-    match lang() {
-        Lang::Fr => "Aucun fichier .zim",
-        Lang::En => "No .zim file",
-    }
+    t(["Aucun fichier .zim", "No .zim file", ".zim ファイルがありません", "没有 .zim 文件"])
 }
 
 pub fn refresh_btn() -> &'static str {
-    match lang() {
-        Lang::Fr => "Rafraîchir",
-        Lang::En => "Refresh",
-    }
+    t(["Rafraîchir", "Refresh", "更新", "刷新"])
 }
 
 pub fn server(on: bool) -> &'static str {
-    match (lang(), on) {
-        (Lang::Fr, true) => "Serveur : ON",
-        (Lang::Fr, false) => "Serveur : OFF",
-        (Lang::En, true) => "Server: ON",
-        (Lang::En, false) => "Server: OFF",
+    if on {
+        t(["Serveur : ON", "Server: ON", "サーバー：ON", "服务器：开"])
+    } else {
+        t(["Serveur : OFF", "Server: OFF", "サーバー：OFF", "服务器：关"])
     }
 }
 
 /// Libellé de la ligne qui bascule le serveur (§13.1 : écran Serveur).
 pub fn server_toggle(on: bool) -> &'static str {
-    match (lang(), on) {
-        (Lang::Fr, true) => "Arrêter le serveur",
-        (Lang::Fr, false) => "Démarrer le serveur",
-        (Lang::En, true) => "Stop server",
-        (Lang::En, false) => "Start server",
+    if on {
+        t(["Arrêter le serveur", "Stop server", "サーバーを停止", "停止服务器"])
+    } else {
+        t(["Démarrer le serveur", "Start server", "サーバーを起動", "启动服务器"])
     }
 }
 
@@ -179,53 +182,44 @@ pub fn status(ip: &str, mem_mb: u64) -> String {
     match lang() {
         Lang::Fr => format!("IP: {ip} — RAM: {mem_mb} Mo"),
         Lang::En => format!("IP: {ip} — RAM: {mem_mb} MB"),
+        Lang::Ja => format!("IP: {ip} — RAM: {mem_mb} MB"),
+        Lang::Zh => format!("IP: {ip} — 内存: {mem_mb} MB"),
     }
 }
 
 // --- Catalogue ------------------------------------------------------------
 
 pub fn search_hint() -> &'static str {
-    match lang() {
-        Lang::Fr => "Recherche…",
-        Lang::En => "Search…",
-    }
+    t(["Recherche…", "Search…", "検索…", "搜索…"])
 }
 
 pub fn lang_btn() -> String {
-    match lang() {
-        Lang::Fr => "Langue : FR".to_string(),
-        Lang::En => "Langue : EN".to_string(),
-    }
+    t(["Langue : Français", "Language: English", "言語：日本語", "语言：简体中文"]).to_string()
 }
 
 pub fn prev_btn() -> &'static str {
-    match lang() {
-        Lang::Fr => "◀ Précédent",
-        Lang::En => "◀ Previous",
-    }
+    t(["◀ Précédent", "◀ Previous", "◀ 前へ", "◀ 上一页"])
 }
 
 pub fn next_btn() -> &'static str {
-    match lang() {
-        Lang::Fr => "Suivant ▶",
-        Lang::En => "Next ▶",
-    }
+    t(["Suivant ▶", "Next ▶", "次へ ▶", "下一页 ▶"])
 }
 
 pub fn page_info(page: usize, count: usize) -> String {
     // Une seule ligne de 100 px dans la colonne de droite du catalogue :
     // la version longue (`… résultat(s)`) y était tronquée par les points
     // de conduite. `count` = résultats de la page courante.
-    format!("Page {page} — {count}")
+    match lang() {
+        Lang::Fr | Lang::En => format!("Page {page} — {count}"),
+        Lang::Ja => format!("{page}ページ — {count}件"),
+        Lang::Zh => format!("第{page}页 — {count}"),
+    }
 }
 
 // --- Téléchargements ------------------------------------------------------
 
 pub fn dl_error() -> &'static str {
-    match lang() {
-        Lang::Fr => "ERREUR",
-        Lang::En => "ERROR",
-    }
+    t(["ERREUR", "ERROR", "エラー", "错误"])
 }
 
 pub fn dl_done(size: &str) -> String {
@@ -237,18 +231,33 @@ pub fn dl_paused(percent: u8) -> String {
 }
 
 pub fn dl_running(percent: u8, kbps: u64) -> String {
-    match lang() {
-        Lang::Fr => format!("{percent}% — {kbps} Ko/s"),
-        Lang::En => format!("{percent}% — {kbps} kB/s"),
-    }
+    let unit = t(["Ko/s", "kB/s", "kB/s", "kB/s"]);
+    format!("{percent}% — {kbps} {unit}")
 }
 
 /// Aucun téléchargement en cours (ligne 0 de l'écran Téléchargements,
 /// visible pour que le groupe de focus reste navigable, §13.1).
 pub fn dl_empty() -> &'static str {
+    t(["Aucun téléchargement", "No download", "ダウンロードはありません", "没有下载任务"])
+}
+
+/// Téléchargement refusé faute de place (les tailles sont déjà formatées).
+pub fn no_space(need: &str, free: &str) -> String {
     match lang() {
-        Lang::Fr => "Aucun téléchargement",
-        Lang::En => "No download",
+        Lang::Fr => format!("Espace insuffisant : {need}, libre {free}"),
+        Lang::En => format!("Not enough space: {need}, free {free}"),
+        Lang::Ja => format!("容量不足：必要 {need}、空き {free}"),
+        Lang::Zh => format!("空间不足：需要 {need}，可用 {free}"),
+    }
+}
+
+/// Le fichier de réglages n'a pas pu être écrit.
+pub fn settings_failed(detail: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Réglages non enregistrés : {detail}"),
+        Lang::En => format!("Settings not saved: {detail}"),
+        Lang::Ja => format!("設定を保存できません：{detail}"),
+        Lang::Zh => format!("设置未保存：{detail}"),
     }
 }
 
@@ -258,6 +267,8 @@ pub fn sys_info(mem_mb: u64, ip: &str) -> String {
     match lang() {
         Lang::Fr => format!("RAM: {mem_mb} Mo — IP: {ip}"),
         Lang::En => format!("RAM: {mem_mb} MB — IP: {ip}"),
+        Lang::Ja => format!("RAM: {mem_mb} MB — IP: {ip}"),
+        Lang::Zh => format!("内存: {mem_mb} MB — IP: {ip}"),
     }
 }
 
@@ -266,6 +277,8 @@ pub fn count_files(n: usize) -> String {
     match lang() {
         Lang::Fr => format!("{n} fichier(s)"),
         Lang::En => format!("{n} file(s)"),
+        Lang::Ja => format!("{n} ファイル"),
+        Lang::Zh => format!("{n} 个文件"),
     }
 }
 
@@ -279,30 +292,23 @@ pub fn dl_active(n: usize) -> String {
     match lang() {
         Lang::Fr => format!("{n} en cours"),
         Lang::En => format!("{n} running"),
+        Lang::Ja => format!("{n} 件実行中"),
+        Lang::Zh => format!("{n} 个进行中"),
     }
 }
 
 pub fn scan_btn() -> &'static str {
-    match lang() {
-        Lang::Fr => "Scanner les réseaux",
-        Lang::En => "Scan networks",
-    }
+    t(["Scanner les réseaux", "Scan networks", "ネットワークを検索", "扫描网络"])
 }
 
 pub fn poweroff_btn() -> &'static str {
-    match lang() {
-        Lang::Fr => "Éteindre",
-        Lang::En => "Shut down",
-    }
+    t(["Éteindre", "Shut down", "電源を切る", "关机"])
 }
 
 // --- Point d'accès Wi-Fi (étape 4) -----------------------------------------
 
 pub fn hotspot_btn() -> &'static str {
-    match lang() {
-        Lang::Fr => "Point d'accès",
-        Lang::En => "Wi-Fi hotspot",
-    }
+    t(["Point d'accès", "Wi-Fi hotspot", "Wi-Fi アクセスポイント", "Wi-Fi 热点"])
 }
 
 /// Journal après activation du point d'accès.
@@ -310,15 +316,14 @@ pub fn hotspot_on(ssid: &str) -> String {
     match lang() {
         Lang::Fr => format!("Point d'accès actif : {ssid}"),
         Lang::En => format!("Hotspot on: {ssid}"),
+        Lang::Ja => format!("アクセスポイント有効：{ssid}"),
+        Lang::Zh => format!("热点已开启：{ssid}"),
     }
 }
 
 /// Journal après désactivation du point d'accès.
 pub fn hotspot_off() -> &'static str {
-    match lang() {
-        Lang::Fr => "Point d'accès désactivé.",
-        Lang::En => "Hotspot off.",
-    }
+    t(["Point d'accès désactivé.", "Hotspot off.", "アクセスポイントを停止しました。", "热点已关闭。"])
 }
 
 pub fn wifi_row(ssid: &str, signal: u8) -> String {
@@ -328,108 +333,64 @@ pub fn wifi_row(ssid: &str, signal: u8) -> String {
 // --- Aide et surcouches (§10.2, §13.1) ------------------------------------
 
 pub fn help_title() -> &'static str {
-    match lang() {
-        Lang::Fr => "Aide",
-        Lang::En => "Help",
-    }
+    t(["Aide", "Help", "ヘルプ", "帮助"])
 }
 
 /// Corps de l'aide : une ligne par touche (§13.1 — plus d'onglets, la
 /// navigation est écran par écran).
 pub fn help_body() -> &'static str {
-    match lang() {
-        Lang::Fr => {
-            "↑↓ ou F/X : déplacer\n\
-             Entrée : choisir\n\
-             Échap : retour (Accueil : quitter)\n\
-             H : afficher / masquer cette aide"
-        }
-        Lang::En => {
-            "↑↓ or F/X : move\n\
-             Enter : select\n\
-             Esc : back (Home : quit)\n\
-             H : show / hide this help"
-        }
-    }
+    t([
+        "↑↓ ou F/X : déplacer\nEntrée : choisir\nÉchap : retour (Accueil : quitter)\nH : afficher / masquer cette aide",
+        "↑↓ or F/X : move\nEnter : select\nEsc : back (Home : quit)\nH : show / hide this help",
+        "↑↓ または F/X：移動\nEnter：決定\nEsc：戻る（ホームでは終了）\nH：ヘルプの表示 / 非表示",
+        "↑↓ 或 F/X：移动\nEnter：选择\nEsc：返回（主页：退出）\nH：显示 / 隐藏帮助",
+    ])
 }
 
 pub fn close_btn() -> &'static str {
-    match lang() {
-        Lang::Fr => "Fermer",
-        Lang::En => "Close",
-    }
+    t(["Fermer", "Close", "閉じる", "关闭"])
 }
 
 pub fn confirm_title() -> &'static str {
-    match lang() {
-        Lang::Fr => "Éteindre la carte ?",
-        Lang::En => "Shut down the card?",
-    }
+    t(["Éteindre la carte ?", "Shut down the card?", "電源を切りますか？", "要关机吗？"])
 }
 
 pub fn confirm_body() -> &'static str {
-    match lang() {
-        Lang::Fr => "Les téléchargements en cours seront interrompus.",
-        Lang::En => "Running downloads will be interrupted.",
-    }
+    t(["Les téléchargements en cours seront interrompus.", "Running downloads will be interrupted.", "実行中のダウンロードは中断されます。", "正在进行的下载将被中断。"])
 }
 
 pub fn confirm_yes() -> &'static str {
-    match lang() {
-        Lang::Fr => "Oui, éteindre",
-        Lang::En => "Yes, shut down",
-    }
+    t(["Oui, éteindre", "Yes, shut down", "はい、切ります", "是，关机"])
 }
 
 pub fn confirm_no() -> &'static str {
-    match lang() {
-        Lang::Fr => "Annuler",
-        Lang::En => "Cancel",
-    }
+    t(["Annuler", "Cancel", "キャンセル", "取消"])
 }
 
 // --- Mot de passe root (§10.5) ---------------------------------------------
 
 pub fn pw_title() -> &'static str {
-    match lang() {
-        Lang::Fr => "Mot de passe root",
-        Lang::En => "Root password",
-    }
+    t(["Mot de passe root", "Root password", "root パスワード", "root 密码"])
 }
 
 pub fn pw_hint() -> &'static str {
-    match lang() {
-        Lang::Fr => "Mot de passe…",
-        Lang::En => "Password…",
-    }
+    t(["Mot de passe…", "Password…", "パスワード…", "密码…"])
 }
 
 pub fn pw_ok() -> &'static str {
-    match lang() {
-        Lang::Fr => "Valider",
-        Lang::En => "OK",
-    }
+    t(["Valider", "OK", "OK", "确定"])
 }
 
 pub fn pw_empty() -> &'static str {
-    match lang() {
-        Lang::Fr => "Saisissez le mot de passe.",
-        Lang::En => "Enter the password.",
-    }
+    t(["Saisissez le mot de passe.", "Enter the password.", "パスワードを入力してください。", "请输入密码。"])
 }
 
 pub fn pw_refused() -> &'static str {
-    match lang() {
-        Lang::Fr => "Mot de passe refusé.",
-        Lang::En => "Password refused.",
-    }
+    t(["Mot de passe refusé.", "Password refused.", "パスワードが違います。", "密码被拒绝。"])
 }
 
 pub fn pw_sandbox() -> &'static str {
-    match lang() {
-        Lang::Fr => "Élévation refusée : sandbox bwrap (NoNewPrivs).",
-        Lang::En => "Elevation denied: bwrap sandbox (NoNewPrivs).",
-    }
+    t(["Élévation refusée : sandbox bwrap (NoNewPrivs).", "Elevation denied: bwrap sandbox (NoNewPrivs).", "権限昇格不可：bwrap サンドボックス (NoNewPrivs)", "无法提权：bwrap 沙盒 (NoNewPrivs)"])
 }
 
 /// Échec `sudo` : le détail de la commande vient du backend.
@@ -437,19 +398,162 @@ pub fn pw_failed(msg: &str) -> String {
     match lang() {
         Lang::Fr => format!("sudo : {msg}"),
         Lang::En => format!("sudo: {msg}"),
+        Lang::Ja => format!("sudo：{msg}"),
+        Lang::Zh => format!("sudo：{msg}"),
+    }
+}
+
+// --- Journal et erreurs -----------------------------------------------------
+
+pub fn result_missing() -> &'static str {
+    t(["Résultat introuvable", "Result not found", "結果が見つかりません", "未找到结果"])
+}
+
+pub fn max_downloads() -> &'static str {
+    t(["4 téléchargements maximum", "4 downloads at most", "同時ダウンロードは 4 件まで", "最多同时下载 4 个"])
+}
+
+pub fn no_zim_selected() -> &'static str {
+    t(["Aucun ZIM sélectionné", "No ZIM selected", "ZIM が選択されていません", "未选择 ZIM"])
+}
+
+pub fn server_crashed() -> &'static str {
+    t(["Serveur : kiwix-serve a planté (5 tentatives)", "Server: kiwix-serve crashed (5 attempts)", "サーバー：kiwix-serve が異常終了（5 回）", "服务器：kiwix-serve 崩溃（5 次）"])
+}
+
+pub fn cmd_failed() -> &'static str {
+    t(["la commande a échoué", "the command failed", "コマンドが失敗しました", "命令执行失败"])
+}
+
+pub fn sudo_forbidden() -> &'static str {
+    t(["cet utilisateur ne peut pas utiliser sudo", "this user may not use sudo", "このユーザーは sudo を使えません", "该用户无法使用 sudo"])
+}
+
+pub fn sudo_missing() -> &'static str {
+    t(["sudo absent du système", "sudo is not installed", "sudo がありません", "系统未安装 sudo"])
+}
+
+pub fn timed_out() -> &'static str {
+    t(["délai dépassé", "timed out", "タイムアウトしました", "超时"])
+}
+
+pub fn no_answer() -> &'static str {
+    t(["aucune réponse", "no answer", "応答がありません", "无响应"])
+}
+
+pub fn already_running(name: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Déjà en cours : {name}"),
+        Lang::En => format!("Already running: {name}"),
+        Lang::Ja => format!("ダウンロード中：{name}"),
+        Lang::Zh => format!("正在下载：{name}"),
+    }
+}
+
+pub fn connected(name: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Connecté à {name}"),
+        Lang::En => format!("Connected to {name}"),
+        Lang::Ja => format!("{name} に接続しました"),
+        Lang::Zh => format!("已连接到 {name}"),
+    }
+}
+
+pub fn err_library(e: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Bibliothèque : {e}"),
+        Lang::En => format!("Library: {e}"),
+        Lang::Ja => format!("ライブラリ：{e}"),
+        Lang::Zh => format!("书库：{e}"),
+    }
+}
+
+pub fn err_catalog(e: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Catalogue : {e}"),
+        Lang::En => format!("Catalog: {e}"),
+        Lang::Ja => format!("カタログ：{e}"),
+        Lang::Zh => format!("目录：{e}"),
+    }
+}
+
+pub fn err_download(e: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Téléchargement : {e}"),
+        Lang::En => format!("Download: {e}"),
+        Lang::Ja => format!("ダウンロード：{e}"),
+        Lang::Zh => format!("下载：{e}"),
+    }
+}
+
+pub fn err_server(e: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Serveur : {e}"),
+        Lang::En => format!("Server: {e}"),
+        Lang::Ja => format!("サーバー：{e}"),
+        Lang::Zh => format!("服务器：{e}"),
+    }
+}
+
+pub fn err_start(e: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Démarrage : {e}"),
+        Lang::En => format!("Start: {e}"),
+        Lang::Ja => format!("起動：{e}"),
+        Lang::Zh => format!("启动：{e}"),
+    }
+}
+
+pub fn err_stop(e: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Arrêt : {e}"),
+        Lang::En => format!("Stop: {e}"),
+        Lang::Ja => format!("停止：{e}"),
+        Lang::Zh => format!("停止：{e}"),
+    }
+}
+
+pub fn err_wifi_scan(e: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Scan Wi-Fi : {e}"),
+        Lang::En => format!("Wi-Fi scan: {e}"),
+        Lang::Ja => format!("Wi-Fi 検索：{e}"),
+        Lang::Zh => format!("Wi-Fi 扫描：{e}"),
+    }
+}
+
+pub fn err_wifi(e: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Connexion : {e}"),
+        Lang::En => format!("Connection: {e}"),
+        Lang::Ja => format!("接続：{e}"),
+        Lang::Zh => format!("连接：{e}"),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard};
 
-    /// Toutes les chaînes sans argument existent dans les deux langues et
+    /// [`LANG`] est global : les tests qui le changent ou en dépendent
+    /// prennent ce verrou.
+    pub(crate) fn lang_lock() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set(l: Lang) {
+        LANG.store(l as u8, Ordering::Relaxed);
+    }
+
+    /// Toutes les chaînes sans argument existent dans les quatre langues et
     /// ne sont pas vides (§10.9 : test hors-ligne, sans appareil).
     #[test]
-    fn both_languages_have_strings() {
-        for l in [Lang::Fr, Lang::En] {
-            LANG.store(if l == Lang::Fr { 0 } else { 1 }, Ordering::Relaxed);
+    fn all_languages_have_strings() {
+        let _lock = lang_lock();
+        for l in Lang::ALL {
+            set(l);
             for i in 0..SCREEN_COUNT {
                 assert!(!screen_title(i).is_empty(), "titre d'écran {i} vide en {l:?}");
             }
@@ -510,19 +614,35 @@ mod tests {
         LANG.store(0, Ordering::Relaxed);
     }
 
-    /// FR et EN doivent réellement différer (sinon la table est copiée).
+    /// Les quatre langues diffèrent réellement (aucune table copiée).
     #[test]
     fn languages_differ() {
-        LANG.store(0, Ordering::Relaxed);
-        let fr = (screen_title(S_LIBRARY), lib_empty(), confirm_yes(), help_body(), home_download());
-        LANG.store(1, Ordering::Relaxed);
-        let en = (screen_title(S_LIBRARY), lib_empty(), confirm_yes(), help_body(), home_download());
-        LANG.store(0, Ordering::Relaxed);
-        assert_ne!(fr.0, en.0);
-        assert_ne!(fr.1, en.1);
-        assert_ne!(fr.2, en.2);
-        assert_ne!(fr.3, en.3);
-        assert_ne!(fr.4, en.4);
+        let _lock = lang_lock();
+        let all: Vec<_> = Lang::ALL
+            .into_iter()
+            .map(|l| {
+                set(l);
+                [screen_title(S_LIBRARY), lib_empty(), confirm_yes(), help_body(), home_download()]
+            })
+            .collect();
+        set(Lang::Fr);
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                for (x, y) in a.iter().zip(b) {
+                    assert_ne!(x, y);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn codes_round_trip() {
+        for l in Lang::ALL {
+            assert_eq!(Lang::parse(l.code()), Some(l));
+            assert_eq!(Lang::parse(l.catalog()), Some(l));
+            assert_eq!(Lang::from_index(l as u8), l);
+        }
+        assert_eq!(Lang::parse("xx"), None);
     }
 
     /// Les titres d'écran tiennent dans la barre de titre (§13.1 règle 1 :
@@ -531,9 +651,10 @@ mod tests {
     /// est en police 10 px, la barre fait 304 px utiles.
     #[test]
     fn screen_titles_are_short() {
+        let _lock = lang_lock();
         for i in 0..SCREEN_COUNT {
-            for l in [Lang::Fr, Lang::En] {
-                LANG.store(if l == Lang::Fr { 0 } else { 1 }, Ordering::Relaxed);
+            for l in Lang::ALL {
+                set(l);
                 assert!(
                     screen_title(i).chars().count() <= 15,
                     "titre {i} trop long en {l:?}"
@@ -548,6 +669,7 @@ mod tests {
     /// Enter select  H help  Esc back`.
     #[test]
     fn pills_match_spec() {
+        let _lock = lang_lock();
         LANG.store(0, Ordering::Relaxed);
         let fr: Vec<String> = (0..PILL_COUNT)
             .map(|i| format!("{} {}", pill_key(i), pill_label(i)))
@@ -565,8 +687,9 @@ mod tests {
     /// fermeture est en dernière ligne de l'écran Système, confirmée.
     #[test]
     fn home_menu_never_shuts_down() {
-        for l in [Lang::Fr, Lang::En] {
-            LANG.store(if l == Lang::Fr { 0 } else { 1 }, Ordering::Relaxed);
+        let _lock = lang_lock();
+        for l in Lang::ALL {
+            set(l);
             for s in [
                 home_library(4),
                 home_download().to_string(),

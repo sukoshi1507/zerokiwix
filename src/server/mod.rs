@@ -100,7 +100,7 @@ impl KiwixServer {
                         // Rendu visible dans le journal (sinon le bouton
                         // repasse à « Serveur: OFF » sans aucune explication).
                         crate::state::push_msg(crate::state::UiMsg::Log(
-                            "Serveur : kiwix-serve a planté (5 tentatives)".into(),
+                            crate::i18n::server_crashed().into(),
                         ));
                     }
                 }

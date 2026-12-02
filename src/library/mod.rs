@@ -36,16 +36,19 @@ pub fn scan(dir: &Path) -> Result<Vec<ZimEntry>> {
 
 /// Formatage lisible d'une taille en octets.
 pub fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["o", "Ko", "Mo", "Go", "To"];
+    let units: [&str; 5] = match crate::i18n::lang() {
+        crate::i18n::Lang::Fr => ["o", "Ko", "Mo", "Go", "To"],
+        _ => ["B", "KB", "MB", "GB", "TB"],
+    };
     let mut v = bytes as f64;
     let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
+    while v >= 1024.0 && i < units.len() - 1 {
         v /= 1024.0;
         i += 1;
     }
     if i == 0 {
-        format!("{bytes} {}", UNITS[i])
+        format!("{bytes} {}", units[i])
     } else {
-        format!("{v:.1} {}", UNITS[i])
+        format!("{v:.1} {}", units[i])
     }
 }

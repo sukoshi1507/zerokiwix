@@ -30,7 +30,7 @@ pub enum Cmd {
     Search(String),
     PagePrev,
     PageNext,
-    /// Bascule le filtre de langue (0 = fra, 1 = eng).
+    /// Passe à la langue suivante (interface et filtre du catalogue).
     ToggleLang,
     /// Lance le téléchargement de la ligne `i` des résultats affichés.
     DownloadRow(u32),
@@ -99,8 +99,17 @@ pub static WIFI_NETS: Mutex<Vec<(String, u8)>> = Mutex::new(Vec::new());
 pub static LAST_QUERY: Mutex<(String, u8)> = Mutex::new((String::new(), 0));
 /// Page courante du catalogue (0-based).
 pub static PAGE: AtomicU32 = AtomicU32::new(0);
-/// Langue : 0 = fra, 1 = eng.
+/// Langue : index de [`crate::i18n::Lang`].
 pub static LANG: AtomicU8 = AtomicU8::new(0);
+
+/// Change la langue de l'interface **et** le filtre de langue du catalogue
+/// ([`LAST_QUERY`]), qui doivent toujours concorder.
+pub fn set_lang(lang: u8) {
+    LANG.store(lang, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut lq) = LAST_QUERY.lock() {
+        lq.1 = lang;
+    }
+}
 /// État du serveur (lu par les handlers LVGL, écrit par le backend).
 pub static SERVER_RUNNING: AtomicBool = AtomicBool::new(false);
 /// Dernière mémoire disponible connue, en Ko.

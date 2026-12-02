@@ -2142,6 +2142,7 @@ dependencies = [
  "evdev",
  "framebuffer",
  "futures-util",
+ "libc",
  "lvgl-rust",
  "quick-xml",
  "reqwest",

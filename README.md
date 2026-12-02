@@ -8,7 +8,7 @@ Lanceur et gestionnaire **Kiwix** autonome pour **Cardputer Zero / Raspberry Pi 
   bibliothèque locale, pilotage de `kiwix-serve`.
 - UI **LVGL 9** pilotée **100 % au clavier** (alias `Z`/`C`, `F`/`X`, `;`/`.`
   pour ne jamais utiliser Fn), bandeau d'aide en bas d'écran.
-- Interface en **FR/EN** (§10 de `coordination.md`), palette Famicom,
+- Interface en **français, anglais, japonais et chinois simplifié** (§10 de `coordination.md`), palette Famicom,
   polices **Noto Sans CJK** via TinyTTF (titres d'articles JA/ZH inclus).
 - `sudo` sur les seules commandes qui l'exigent (extinction, Wi-Fi selon
   polkit) : mot de passe saisi sur l'appareil, gardé **en mémoire** et vidé.
@@ -31,7 +31,7 @@ zerokiwix/
     ├── main.rs               # args (--demo/--png/--lang/--sudo), init, boucle timer
     ├── app.rs                # drain des Cmd, tiques 1 s / 500 ms, kiwix-serve
     ├── state.rs              # Cmd / UiMsg + files + état partagé
-    ├── i18n.rs               # tous les textes FR/EN (jamais de texte en dur)
+    ├── i18n.rs               # tous les textes FR/EN/JA/ZH (jamais de texte en dur)
     ├── demo.rs               # mode démo sans matériel → PNG (§10.9)
     ├── sudo.rs               # sudo -S -k, NoNewPrivs, vidage du mot de passe (§10.5)
     ├── ui/
@@ -86,12 +86,13 @@ Variables d'environnement — **inactives en usage normal** :
 | `ZK_FB` | chemin du framebuffer (défaut `/dev/fb0`) |
 | `ZK_LIB` | dossier des `.zim` |
 | `ZK_PORT` | port HTTP de `kiwix-serve` (défaut 8080) |
+| `ZK_CONFIG` | fichier des réglages (langue), défaut `~/.local/share/zerokiwix/settings` |
 
 ## Tests
 
 - `cargo test` : hors-ligne uniquement (OPDS, reprise, bibliothèque, sudo,
   séquences NM, clavier).
-- `--demo <scène> --png` : contrôle visuel de chaque écran **FR et EN** sans
+- `--demo <scène> --png` : contrôle visuel de chaque écran **en quatre langues** (`--lang fr|en|ja|zh`) sans
   appareil. Scènes : `library`, `catalog`, `downloads`, `system`, `help`,
   `confirm`, `password`.
 - Sur l'appareil : voir la section « Tests appareil » de `coordination.md` —

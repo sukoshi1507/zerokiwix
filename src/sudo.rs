@@ -12,6 +12,7 @@
 //! `sudo` de la ligne `Exec` qui autorise Gh0st OS à lever la sandbox
 //! bwrap (`NoNewPrivs=1` — sans ce mot, `sudo` refuse toujours).
 
+use crate::i18n;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -120,7 +121,7 @@ pub fn interpret(status_ok: bool, stdout: &str, stderr: &str) -> Outcome {
         return Outcome::PasswordRefused;
     }
     if e.contains("not in the sudoers") || e.contains("not allowed") {
-        return Outcome::Failed("cet utilisateur ne peut pas utiliser sudo".into());
+        return Outcome::Failed(i18n::sudo_forbidden().into());
     }
     let last = stderr
         .lines()
@@ -129,7 +130,7 @@ pub fn interpret(status_ok: bool, stdout: &str, stderr: &str) -> Outcome {
         .or_else(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
         .unwrap_or("");
     if last.is_empty() {
-        Outcome::Failed("la commande a échoué".into())
+        Outcome::Failed(i18n::cmd_failed().into())
     } else {
         Outcome::Failed(last.chars().take(80).collect())
     }
@@ -191,7 +192,7 @@ pub fn spawn_command(
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Outcome::Failed("sudo absent du système".into());
+                    return Outcome::Failed(i18n::sudo_missing().into());
                 }
                 Err(e) => return Outcome::Failed(e.to_string()),
             };
@@ -226,7 +227,7 @@ pub fn spawn_command(
                     Ok(None) if start.elapsed() > timeout => {
                         let _ = child.kill();
                         let _ = child.wait();
-                        return Outcome::Failed("délai dépassé".into());
+                        return Outcome::Failed(i18n::timed_out().into());
                     }
                     Ok(None) => std::thread::sleep(Duration::from_millis(50)),
                     Err(e) => return Outcome::Failed(e.to_string()),
@@ -249,6 +250,7 @@ mod tests {
 
     #[test]
     fn answers_are_understood() {
+        let _lock = crate::i18n::tests::lang_lock();
         assert_eq!(interpret(true, "", ""), Outcome::Ok);
         assert_eq!(
             interpret(false, "", "Sorry, try again.\nsudo: no password was provided\n"),
@@ -256,7 +258,7 @@ mod tests {
         );
         assert_eq!(
             interpret(false, "", "sukoshi is not in the sudoers file."),
-            Outcome::Failed("cet utilisateur ne peut pas utiliser sudo".into())
+            Outcome::Failed(i18n::sudo_forbidden().into())
         );
         assert_eq!(
             interpret(false, "", ""),
@@ -291,6 +293,7 @@ mod tests {
 
     #[test]
     fn password_goes_to_stdin_and_is_wiped() {
+        let _lock = crate::i18n::tests::lang_lock();
         let script = r#"read p; if [ "$p" = secret ]; then echo ok; else echo 'Sorry, try again.' >&2; exit 1; fi"#;
         let (o, left) = run(script, "secret");
         assert_eq!(o, Outcome::Ok);
@@ -301,6 +304,7 @@ mod tests {
 
     #[test]
     fn a_hung_helper_times_out() {
+        let _lock = crate::i18n::tests::lang_lock();
         let mut pw = Vec::new();
         let mut cmd = Command::new("sh");
         cmd.arg("-c");
@@ -313,6 +317,7 @@ mod tests {
 
     #[test]
     fn the_sandbox_flag_is_read_from_proc_status() {
+        let _lock = crate::i18n::tests::lang_lock();
         assert!(parse_no_new_privs("Name:\tx\nNoNewPrivs:\t1\nSeccomp:\t0\n"));
         assert!(!parse_no_new_privs("Name:\tx\nNoNewPrivs:\t0\n"));
         assert!(!parse_no_new_privs("Name:\tx\n"));
@@ -320,6 +325,7 @@ mod tests {
 
     #[test]
     fn only_a_sudo_is_accepted_as_the_elevation_command() {
+        let _lock = crate::i18n::tests::lang_lock();
         assert_eq!(sudo_command(None), "sudo");
         assert_eq!(sudo_command(Some("sudo")), "sudo");
         assert_eq!(sudo_command(Some("/usr/bin/sudo")), "/usr/bin/sudo");
@@ -329,6 +335,7 @@ mod tests {
 
     #[test]
     fn the_password_buffer_is_wiped() {
+        let _lock = crate::i18n::tests::lang_lock();
         let mut v = b"secret".to_vec();
         wipe(&mut v);
         assert!(v.is_empty());
@@ -337,6 +344,7 @@ mod tests {
 
     #[test]
     fn stored_passwords_are_taken_once() {
+        let _lock = crate::i18n::tests::lang_lock();
         store_password("azerty");
         assert_eq!(take_password(), b"azerty");
         assert!(take_password().is_empty(), "une seule reprise");

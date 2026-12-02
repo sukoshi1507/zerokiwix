@@ -23,9 +23,13 @@
 //! LVGL** (création d'une police = appel LVGL).
 
 use std::ffi::CString;
+use std::fs::File;
+use std::os::fd::AsRawFd;
 use std::sync::OnceLock;
 
 use lvgl_rust::{Font, sys};
+
+use crate::i18n::{Lang, lang};
 
 /// Hauteur de police du **corps** (titres, texte courant) — la famille
 /// compose ses titres en 12 px (`widgets.rs::bar`).
@@ -55,13 +59,13 @@ const CANDIDATES: [&str; 3] = [
     "A:/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ];
 
-/// Pointeur de la police créée une fois pour toutes (`0` = aucun chemin).
-/// Un entier : `*mut lv_font_t` n'est pas `Sync`, le stockage brut l'est.
-static FONT: OnceLock<usize> = OnceLock::new();
+/// Police du corps. Les `usize` rangés dans un [`Slot`] sont des
+/// `*mut lv_font_t` (`0` = aucun chemin) : le pointeur brut n'est pas `Sync`.
+static FONT: Slot = Slot::new();
 /// Idem pour [`small`] (bandeau, information de barre de titre).
-static SMALL: OnceLock<usize> = OnceLock::new();
+static SMALL: Slot = Slot::new();
 /// Idem pour [`row`] (libellés de lignes de liste).
-static ROW: OnceLock<usize> = OnceLock::new();
+static ROW: Slot = Slot::new();
 
 /// Police du corps (12 px) : titres et texte courant.
 pub fn ui() -> Option<&'static Font> {
@@ -79,8 +83,69 @@ pub fn small() -> Option<&'static Font> {
     font_of(&SMALL, SIZE_SMALL, "petite")
 }
 
-fn font_of(cell: &OnceLock<usize>, size: i32, tag: &str) -> Option<&'static Font> {
-    let ptr = *cell.get_or_init(|| load(size, tag));
+/// Les polices d'une taille.
+struct Slot {
+    /// Variante par défaut de la collection (formes japonaises).
+    base: OnceLock<usize>,
+    /// Variante chinoise simplifiée, créée à la première demande.
+    sc: OnceLock<usize>,
+    /// Police remise aux widgets : copie de l'une des deux, réécrite par
+    /// [`select_language`] sans que les styles aient à changer de pointeur.
+    live: OnceLock<usize>,
+}
+
+impl Slot {
+    const fn new() -> Self {
+        Slot { base: OnceLock::new(), sc: OnceLock::new(), live: OnceLock::new() }
+    }
+
+    /// La police qui convient à la langue active ; `0` si aucune.
+    fn wanted(&self, size: i32, tag: &str) -> usize {
+        if lang() == Lang::Zh {
+            let sc = *self.sc.get_or_init(|| load_sc(size, tag));
+            if sc != 0 {
+                return sc;
+            }
+        }
+        *self.base.get_or_init(|| load(size, tag))
+    }
+}
+
+/// Réécrit les polices déjà remises aux widgets avec la variante de la
+/// langue active. Renvoie `true` si l'une d'elles a changé : l'appelant
+/// doit alors faire recalculer les styles.
+pub fn select_language() -> bool {
+    let mut changed = false;
+    for (slot, size, tag) in [(&FONT, SIZE, "corps"), (&ROW, SIZE_ROW, "ligne"), (&SMALL, SIZE_SMALL, "petite")] {
+        let Some(&live) = slot.live.get() else { continue };
+        let source = slot.wanted(size, tag);
+        if live == 0 || source == 0 {
+            continue;
+        }
+        let (live, source) = (live as *mut sys::lv_font_t, source as *const sys::lv_font_t);
+        // SAFETY : deux polices vivantes et distinctes (`live` est notre
+        // copie) ; LVGL ne dessine pas pendant ce temps (token détenu).
+        unsafe {
+            if (*live).dsc != (*source).dsc {
+                std::ptr::copy_nonoverlapping(source, live, 1);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn font_of(slot: &Slot, size: i32, tag: &str) -> Option<&'static Font> {
+    let ptr = *slot.live.get_or_init(|| {
+        let source = slot.wanted(size, tag) as *const sys::lv_font_t;
+        if source.is_null() {
+            return 0;
+        }
+        // SAFETY : police vivante ; la copie, jamais libérée, partage son
+        // descripteur.
+        let copy = Box::new(unsafe { std::ptr::read(source) });
+        Box::into_raw(copy) as usize
+    });
     if ptr == 0 {
         return None;
     }
@@ -108,4 +173,87 @@ fn load(size: i32, tag: &str) -> usize {
     }
     crate::zlog!("[zk] aucune police ouvrable ({tag}) → LV_FONT_DEFAULT (tofu accents)");
     0
+}
+
+/// Index de « Noto Sans CJK SC » dans les collections Noto (JP, KR, SC, TC, HK).
+const FACE_SC: usize = 2;
+
+/// TinyTTF ouvre toujours la première variante d'une collection. On fait
+/// pointer cette première entrée vers la variante `face` ; `false` si
+/// `data` n'est pas une collection qui la contient.
+fn patch_face(data: &mut [u8], face: usize) -> bool {
+    if data.len() < 12 || &data[..4] != b"ttcf" {
+        return false;
+    }
+    let count = u32::from_be_bytes([data[8], data[9], data[10], data[11]]) as usize;
+    let at = 12 + face * 4;
+    if face >= count || data.len() < at + 4 {
+        return false;
+    }
+    data.copy_within(at..at + 4, 12);
+    true
+}
+
+/// Projette la collection en mémoire en copie privée (seules les pages lues
+/// sont chargées, le fichier n'est pas modifié) et choisit la variante SC.
+/// La projection vit autant que l'application.
+fn map_sc() -> Option<(usize, usize)> {
+    for path in CANDIDATES {
+        let path = path.strip_prefix("A:").unwrap_or(path);
+        let Ok(file) = File::open(path) else { continue };
+        let Ok(len) = file.metadata().map(|m| m.len() as usize) else { continue };
+        if len == 0 {
+            continue;
+        }
+        // SAFETY : descripteur ouvert, longueur du fichier ; MAP_PRIVATE :
+        // nos écritures restent dans ce processus.
+        let p = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if p == libc::MAP_FAILED {
+            continue;
+        }
+        // SAFETY : `p` désigne `len` octets projetés, sans autre référence.
+        let data = unsafe { std::slice::from_raw_parts_mut(p.cast::<u8>(), len) };
+        if patch_face(data, FACE_SC) {
+            return Some((p as usize, len));
+        }
+        // SAFETY : projection créée ci-dessus, plus utilisée.
+        unsafe { libc::munmap(p, len) };
+    }
+    None
+}
+
+/// Police chinoise simplifiée ; `0` si aucune collection ne convient.
+fn load_sc(size: i32, tag: &str) -> usize {
+    static MAP: OnceLock<Option<(usize, usize)>> = OnceLock::new();
+    let Some((data, len)) = *MAP.get_or_init(map_sc) else { return 0 };
+    // SAFETY : projection permanente de `len` octets, LVGL initialisé.
+    let font = unsafe { sys::lv_tiny_ttf_create_data(data as *const _, len, size) };
+    crate::zlog!("[zk] police {tag}({size}) variante SC → {font:p}");
+    font as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wanted_face_becomes_the_first_one() {
+        let mut ttc = b"ttcf\0\x01\0\0\0\0\0\x03".to_vec();
+        for offset in [100u32, 200, 300] {
+            ttc.extend(offset.to_be_bytes());
+        }
+        assert!(!patch_face(&mut ttc.clone(), 3), "variante absente");
+        assert!(!patch_face(&mut b"OTTO00000000".to_vec(), 0), "pas une collection");
+        assert!(patch_face(&mut ttc, 2));
+        assert_eq!(ttc[12..16], 300u32.to_be_bytes());
+    }
 }

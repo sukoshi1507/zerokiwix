@@ -1,9 +1,25 @@
 //! Outils système : mémoire, réseau (Wi-Fi), arrêt.
 
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result};
+
+/// Octets qu'un utilisateur normal peut encore écrire sur le système de
+/// fichiers qui contient `path` ; `None` si la question échoue.
+pub fn free_bytes(path: &Path) -> Option<u64> {
+    let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY : `statvfs` est une structure C d'entiers, le tout-zéro est valide.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY : `c` est une chaîne terminée par NUL qui survit à l'appel, `st`
+    // est un paramètre de sortie valide.
+    let ok = unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0;
+    #[allow(clippy::unnecessary_cast)] // largeurs différentes sur armv7
+    ok.then(|| (st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+}
 
 /// Mémoire libre en Ko (lecture de `/proc/meminfo`).
 pub fn mem_free_kb() -> Result<u64> {

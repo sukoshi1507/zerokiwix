@@ -189,6 +189,10 @@ fn sync_language(lv: &mut Lvgl, ui: &Ui) {
     if LAST_LANG.swap(cur, Ordering::Relaxed) == cur {
         return;
     }
+    if font::select_language() {
+        // SAFETY : appel LVGL sous le token ; nul = tous les styles.
+        unsafe { sys::lv_obj_report_style_change(std::ptr::null_mut()) };
+    }
     for (i, (k, w)) in ui.pills.iter().enumerate() {
         label_text(lv, *k, i18n::pill_key(i));
         label_text(lv, *w, i18n::pill_label(i));
@@ -1357,7 +1361,7 @@ fn update_title(lv: &mut Lvgl, ui: &Ui) {
             let n = ui
                 .slots
                 .lock()
-                .map(|s| s.iter().filter(|d| d.as_ref().is_some_and(|d| !d.finished)).count())
+                .map(|s| s.iter().filter(|d| d.as_ref().is_some_and(|d| !d.finished && !d.error)).count())
                 .unwrap_or(0);
             (i18n::dl_active(n), theme::DIM)
         }
@@ -1422,6 +1426,7 @@ fn rebuild_group(lv: &mut Lvgl, ui: &Ui) {
         }
     }
 
+    ignore_held_key();
     let _ = g.remove_all(lv);
     let mut ptrs: Vec<*mut sys::lv_obj_t> = Vec::with_capacity(objs.len());
     for h in &objs {
@@ -1456,6 +1461,25 @@ fn rebuild_group(lv: &mut Lvgl, ui: &Ui) {
         ui.current_screen(),
         ui.selection(ui.current_screen())
     );
+}
+
+/// Fait ignorer le relâchement d'une touche encore enfoncée quand le groupe
+/// de focus change. Sans cela, Entrée dans un champ de texte (validé à
+/// l'**appui**) change d'écran, puis son relâchement « clique » la ligne qui
+/// vient de recevoir le focus — un téléchargement partait tout seul.
+fn ignore_held_key() {
+    // SAFETY : parcours des périphériques d'entrée vivants, sous le token.
+    unsafe {
+        let mut indev = sys::lv_indev_get_next(std::ptr::null_mut());
+        while !indev.is_null() {
+            // Seulement si une touche est enfoncée : sinon le drapeau
+            // pourrait avaler l'appui suivant.
+            if sys::lv_indev_get_state(indev) == sys::lv_indev_state_t_LV_INDEV_STATE_PRESSED {
+                sys::lv_indev_wait_release(indev);
+            }
+            indev = sys::lv_indev_get_next(indev);
+        }
+    }
 }
 
 /// Le marqueur ▶ suit l'objet focalisé (règle 3) et la sélection est

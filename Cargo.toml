@@ -32,6 +32,8 @@ lvgl-rust = { version = "0.3.2", default-features = false, features = ["use-stri
 
 # Utilitaires
 anyhow = "1"
+# `statvfs` (espace libre) ; déjà présent dans l'arbre via tokio
+libc = "0.2"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }

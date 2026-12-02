@@ -114,7 +114,7 @@ fn usage() -> &'static str {
      \x20 (sans option)             lancement normal sur /dev/fb0\n\
      \x20 --sudo <cmd>              commande d'élévation (APPLaunch : --sudo sudo, §10.5)\n\
      \x20 --demo <scène> --png <f>  rend une scène hors matériel dans un PNG\n\
-     \x20 --lang fr|en              langue du mode démo (défaut : fr)\n\
+     \x20 --lang fr|en|ja|zh        langue du mode démo (défaut : fr)\n\
      \x20 --frames <n>              itérations LVGL avant capture (défaut : 300)\n\
      \x20 --help                    cette aide\n\
      \n\
@@ -152,10 +152,11 @@ pub fn parse() -> Result<Option<Args>> {
                 ))
             }
             "--lang" => {
-                let v = it.next().ok_or_else(|| anyhow!("--lang attend fr|en"))?;
+                let v = it.next().ok_or_else(|| anyhow!("--lang attend fr|en|ja|zh"))?;
                 lang = match v.as_str() {
-                    "fr" | "fra" => 0,
-                    "en" | "eng" => 1,
+                    s if crate::i18n::Lang::parse(s).is_some() => {
+                        crate::i18n::Lang::parse(s).map_or(0, |l| l as u8)
+                    }
                     _ => bail!("langue inconnue : {v} (fr|en)"),
                 };
             }

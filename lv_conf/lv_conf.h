@@ -59,7 +59,7 @@
  *  Zerokiwix : 64 Ko débordait à la construction de la 4ᵉ page (~90 widgets +
  *  styles + cache TinyTTF) → `lv_malloc` échouait → `LV_ASSERT_MALLOC` → handler
  *  silencieux. 512 Ko (cf. coordination.md §12), mesurer le RSS après (§10.7). */
-#define LV_MEM_SIZE (512 * 1024)
+#define LV_MEM_SIZE (1024 * 1024)
 
 /** Place the pool at a fixed address instead of allocating it as a normal array.
  *  0: unused.
@@ -1209,7 +1209,7 @@
 #define LV_TINY_TTF_FILE_SUPPORT 1
 
 /** Glyph cache size (glyphs) — 64 suffit à l'UI et garde le RSS bas */
-#define LV_TINY_TTF_CACHE_GLYPH_CNT 64
+#define LV_TINY_TTF_CACHE_GLYPH_CNT 128
 
 /** Kerning cache size (entries) */
 #define LV_TINY_TTF_CACHE_KERNING_CNT 256
