@@ -1,7 +1,9 @@
 # Publication sur le CardputerZero AppStore
 
-**Rien n'a été envoyé au store.** `czdev publish` n'est lancé que sur décision
-du propriétaire.
+**1.0.1 soumise le 2026-12-03** :
+<https://github.com/CardputerZero/packages/pull/1257>, en attente de la vidéo et
+de la fusion par un mainteneur. `czdev publish` n'est lancé que sur décision du
+propriétaire.
 
 ## Ce qui est prêt
 
