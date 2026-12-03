@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (2026-12-03)
 
+- Gh0st OS : en arrière-plan (Fn+K) ou écran éteint, les téléchargements et le
+  serveur ne sont plus gelés. L'application parle le lien « shell », cesse de
+  dessiner et de jouer sa musique, et le fichier `.desktop` déclare
+  `X-Gh0st-Permissions=network` et `X-Gh0st-Background=true`.
+- Gh0st OS : fermer l'application (Échap maintenu, SIGTERM) arrête proprement le
+  serveur et les téléchargements qu'elle a lancés ; ils reprennent ensuite.
+- Écran et clavier : ceux que désigne le lanceur, sinon la détection d'avant.
+- Au repos, la boucle de l'interface se réveille bien moins souvent.
 - Gh0st OS 0.6.0 no longer lets the `--sudo sudo` words of the `Exec` line take
   an app out of its sandbox, so they are gone. For shutdown, the access point
   and protected Wi-Fi, turn Isolation off in Settings > Apps > ZeroKiwix; the

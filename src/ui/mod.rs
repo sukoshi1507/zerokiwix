@@ -940,6 +940,29 @@ static PW_OPEN: AtomicBool = AtomicBool::new(false);
 static LAST_LANG: AtomicU8 = AtomicU8::new(u8::MAX);
 /// Le processus est-il en train de quitter (Accueil + Échap) ?
 static QUITING: AtomicBool = AtomicBool::new(false);
+/// Another app is in front (Gh0st OS): no demo, no sound.
+static BEHIND: AtomicBool = AtomicBool::new(false);
+/// Started by Gh0st OS.
+static LINKED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_linked(on: bool) {
+    LINKED.store(on, Ordering::Relaxed);
+}
+
+pub fn set_behind(on: bool) {
+    BEHIND.store(on, Ordering::Relaxed);
+}
+
+/// A demo is showing (help, downloads page): it needs every frame, and the screen on.
+pub fn keeps_awake() -> bool {
+    HELP_OPEN.load(Ordering::Relaxed) || UI.get().is_some_and(|ui| ui.current_screen() == Screen::Downloads && overlay_code() == 0)
+}
+
+/// Draws the whole screen again, after another app has had the panel.
+pub fn redraw_all() {
+    // SAFETY: called from the thread that holds the LVGL token, after the UI is built.
+    unsafe { lvgl_rust::sys::lv_obj_invalidate(lvgl_rust::sys::lv_screen_active()) };
+}
 /// Dernier objet focalisé connu de [`sync_markers`] (adresse en `usize`) :
 /// les marqueurs ne sont réécrits que si le focus bouge.
 static LAST_FOCUS: Mutex<usize> = Mutex::new(0);
@@ -1495,10 +1518,10 @@ fn nav_back(lv: &mut Lvgl, _: ()) {
     }
 }
 
-/// Quitte l'application (Accueil + Échap) : le serveur est arrêté
+/// Quitte l'application (Accueil + Échap, ou SIGTERM) : le serveur est arrêté
 /// proprement, puis le processus se termine — un délai laisse le temps au
 /// backend de traiter [`Cmd::StopServer`].
-fn quit() {
+pub fn quit() {
     if QUITING.swap(true, Ordering::Relaxed) {
         return;
     }
@@ -1507,6 +1530,10 @@ fn quit() {
     state::push_cmd(Cmd::StopServer);
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(600));
+        if LINKED.load(Ordering::Relaxed) {
+            // Gh0st OS: a closed app leaves nothing running; Fn+K is what lets the downloads go on.
+            crate::download::jobs::stop_own_workers();
+        }
         std::process::exit(0);
     });
 }
@@ -1783,7 +1810,8 @@ pub fn refresh(lv: &mut Lvgl) {
     if keyboard::HELP.swap(false, Ordering::Relaxed) {
         toggle_help(lv, ());
     }
-    if intro::tick(lv) {
+    let behind = BEHIND.load(Ordering::Relaxed);
+    if !behind && intro::tick(lv) {
         toggle_help(lv, ());
     }
     let Some(ui) = UI.get() else { return };
@@ -1792,7 +1820,10 @@ pub fn refresh(lv: &mut Lvgl) {
 
     // La page des téléchargements est une démo, que toute surcouche masque ;
     // ailleurs (hors aide), silence.
-    if !HELP_OPEN.load(Ordering::Relaxed) {
+    if behind {
+        dlshow::hide();
+        stage::sound(None, 0.0, false);
+    } else if !HELP_OPEN.load(Ordering::Relaxed) {
         if ui.current_screen() == Screen::Downloads && overlay_code() == 0 {
             dlshow::tick(|| dl_view(ui));
         } else {

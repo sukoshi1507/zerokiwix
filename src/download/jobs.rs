@@ -149,6 +149,17 @@ pub fn discard(dest: &Path) {
     }
 }
 
+/// Les travailleurs lancés par ce processus même (sans systemd).
+static OWN_WORKERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Arrête ces travailleurs : les téléchargements reprendront au prochain lancement.
+pub fn stop_own_workers() {
+    let own = OWN_WORKERS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+    for dest in own {
+        stop(&dest);
+    }
+}
+
 /// Lance un travailleur détaché pour `dest`.
 pub fn spawn_worker(dest: &Path) -> io::Result<()> {
     let exe = std::env::current_exe()?;
@@ -168,9 +179,12 @@ pub fn spawn_worker(dest: &Path) -> io::Result<()> {
         return Ok(());
     }
     // Sans systemd : au moins un groupe de processus à part.
+    if let Ok(mut own) = OWN_WORKERS.lock() {
+        own.push(dest.clone());
+    }
     let mut child = Command::new(exe)
         .arg("--worker")
-        .arg(dest)
+        .arg(&dest)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

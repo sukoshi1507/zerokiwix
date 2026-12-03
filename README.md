@@ -27,8 +27,9 @@ produites par le mode démo, avec des données fictives).*
 
 - **Catalogue Kiwix** en ligne (OPDS) : recherche, pagination, filtre de langue.
 - **Téléchargements** de `.zim` avec reprise (HTTP `Range`), vérification de la
-  place libre (64 Mo de marge), 4 à la fois. Ils **continuent application
-  fermée**, et les fichiers incomplets sont relistés à l'ouverture.
+  place libre (64 Mo de marge), 4 à la fois. Ils **continuent hors de
+  l'application** (sous Gh0st OS : tant qu'on ne la ferme pas), et les fichiers
+  incomplets sont relistés à l'ouverture.
 - **Bibliothèque locale** : on coche les fichiers à servir.
 - **Serveur** `kiwix-serve` : lisez depuis le navigateur d'un téléphone ou d'un
   ordinateur du même réseau. Il répond aussi quand l'écran de Zerokiwix est
@@ -51,7 +52,7 @@ Sur le Cardputer Zero (Debian ARM64, Gh0st OS avec APPLaunch) :
 3. Installez-le avec ses dépendances :
 
 ```sh
-sudo apt install ./Zerokiwix_1.0.1_rev1_arm64.deb
+sudo apt install ./Zerokiwix_1.0.2_rev1_arm64.deb
 ```
 
 Zerokiwix apparaît alors dans le lanceur.
@@ -134,6 +135,11 @@ l'utilisateur. Aucun service permanent n'est installé.
 | Quitter (`Échap` depuis l'accueil) | continuent | s'arrête |
 | Fermeture forcée | continuent | continue, retrouvé à la réouverture |
 | Redémarrage de la carte | en pause, à relancer avec `Entrée` | arrêté |
+
+**Sous Gh0st OS** (application isolée, sans unités systemd) : passer à une autre
+application (`Fn+K`) ou laisser l'écran s'éteindre laisse tourner téléchargements
+et serveur ; **quitter** l'application les arrête, et les téléchargements
+reprennent là où ils en étaient.
 
 Pour les voir en ligne de commande :
 

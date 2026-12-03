@@ -6,6 +6,7 @@ mod catalog;
 mod compat;
 mod music;
 mod demo;
+mod gh0st;
 #[allow(dead_code)]
 mod download;
 mod hal;
@@ -74,7 +75,8 @@ async fn run() -> Result<()> {
     }
 
     // 1. Framebuffer
-    let fb_path = std::env::var("ZK_FB").unwrap_or_else(|_| "/dev/fb0".into());
+    let named = || gh0st::screen(320, 170).map(|(path, _)| path);
+    let fb_path = std::env::var("ZK_FB").ok().or_else(named).unwrap_or_else(|| "/dev/fb0".into());
     let (fb, driver) = hal::display::FbFlush::open(&fb_path)?;
     let (w, h) = driver.size();
     crate::zlog!("[zk] framebuffer {fb_path} : {w}x{h} {}bpp", fb.var_screen_info.bits_per_pixel);
@@ -108,6 +110,13 @@ async fn run() -> Result<()> {
     ui::build(&mut session)?;
     crate::zlog!("[zk] build OK");
     tokio::spawn(app::run());
+    // Gh0st OS: leave on SIGTERM, pause on the shell link while the server and the downloads go on behind.
+    gh0st::catch_signals();
+    let mut link = gh0st::Link::from_env();
+    ui::set_linked(link.fd().is_some());
+    let mut behind = false;
+    let mut last_turn = Instant::now();
+    let mut last_key = Instant::now();
 
     // 5. Boucle LVGL
     //
@@ -153,15 +162,45 @@ async fn run() -> Result<()> {
                 _ => {}
             }
         }
+        if gh0st::quit_requested() {
+            ui::quit();
+        }
+        match link.poll() {
+            Some(gh0st::Change::Pause) => {
+                behind = true;
+                ui::set_behind(true);
+                link.paused();
+            }
+            Some(gh0st::Change::Resume) => {
+                behind = false;
+                ui::set_behind(false);
+                ui::redraw_all();
+                last_key = Instant::now();
+            }
+            None => {}
+        }
+        // LVGL's clock follows the real one, however long the last sleep was.
+        tick_inc(last_turn.elapsed().as_millis() as u32);
+        last_turn = Instant::now();
         ui::refresh(&mut session);
+        link.awake(ui::keeps_awake() && !behind);
+        if behind {
+            // nothing is drawn; the backend task goes on
+            tokio::time::sleep(gh0st::BEHIND_STEP).await;
+            continue;
+        }
         if let Some(t) = sim_tab {
             if iter == 50 {
                 ui::goto_screen_idx(&mut session, t);
             }
         }
         let next = session.timer_handler();
-        let ms = next.clamp(1, 30);
-        tick_inc(ms);
+        // A quiet page needs far fewer turns; a key ends the long sleep at once.
+        if key_state.is_down() {
+            last_key = Instant::now();
+        }
+        let quiet = last_key.elapsed() > Duration::from_secs(3) && !ui::keeps_awake() && sim_keys.is_empty();
+        let ms = if quiet { 80 } else { next.clamp(1, 30) }; // a pause is answered within 100 ms
         iter += 1;
         if iter <= 5 || iter % 2000 == 0 {
             crate::zlog!("[zk] boucle it={iter} next={next}");
@@ -169,7 +208,10 @@ async fn run() -> Result<()> {
         if iter % 100 == 0 {
             ui::diag_nav(&session);
         }
-        tokio::time::sleep(Duration::from_millis(ms as u64)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(ms as u64)) => {}
+            _ = key_state.woken(), if quiet => last_key = Instant::now(),
+        }
     }
 }
 

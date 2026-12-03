@@ -17,12 +17,24 @@ use lvgl_rust::{Indev, IndevCell, IndevData, IndevKind, Lvgl};
 pub struct KeyState {
     key: AtomicU32,
     pressed: AtomicBool,
+    /// Réveille la boucle de l'interface quand elle dort longtemps.
+    changed: tokio::sync::Notify,
 }
 
 impl KeyState {
     pub fn set(&self, key: u32, pressed: bool) {
         self.key.store(key, Ordering::Relaxed);
         self.pressed.store(pressed, Ordering::Relaxed);
+        self.changed.notify_one();
+    }
+
+    pub fn is_down(&self) -> bool {
+        self.pressed.load(Ordering::Relaxed)
+    }
+
+    /// Se termine au prochain changement du clavier.
+    pub async fn woken(&self) {
+        self.changed.notified().await
     }
 }
 
@@ -196,8 +208,16 @@ fn map_plain(code: KeyCode) -> Option<u32> {
 /// touches, et lance une thread qui met à jour `state`.
 pub fn spawn_keyboard(state: Arc<KeyState>) -> Vec<JoinHandle<()>> {
     let mut handles = Vec::new();
-    for i in 0..16 {
-        let path = format!("/dev/input/event{i}");
+    // The keyboard the launcher names comes first and alone: Gh0st OS gives each app one of its own.
+    let named = std::env::var("LV_LINUX_KEYBOARD_DEVICE")
+        .ok()
+        .filter(|p| Device::open(p).is_ok())
+        .or_else(|| Some("/dev/input/cardputer-zero-internal".to_owned()).filter(|p| Device::open(p).is_ok()));
+    let paths = match named {
+        Some(p) => vec![p],
+        None => (0..16).map(|i| format!("/dev/input/event{i}")).collect(),
+    };
+    for path in paths {
         let Ok(dev) = Device::open(&path) else { continue };
         if dev
             .supported_keys()

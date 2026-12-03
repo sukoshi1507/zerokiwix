@@ -166,7 +166,7 @@ pub async fn run() {
             sync_downloads(&mut board, &lib_dir);
         }
 
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
