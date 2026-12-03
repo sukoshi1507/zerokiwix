@@ -199,7 +199,7 @@ async fn run() -> Result<()> {
         if key_state.is_down() {
             last_key = Instant::now();
         }
-        let quiet = last_key.elapsed() > Duration::from_secs(3) && !ui::keeps_awake() && sim_keys.is_empty();
+        let quiet = last_key.elapsed() > Duration::from_secs(3) && !ui::animating() && sim_keys.is_empty();
         let ms = if quiet { 80 } else { next.clamp(1, 30) }; // a pause is answered within 100 ms
         iter += 1;
         if iter <= 5 || iter % 2000 == 0 {

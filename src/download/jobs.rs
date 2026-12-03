@@ -49,6 +49,8 @@ const GAINED: u64 = 1024 * 1024;
 const CONNECT: Duration = Duration::from_secs(20);
 const SILENCE: Duration = Duration::from_secs(60);
 const SUFFIXES: [&str; 3] = [".part", ".job", ".status"];
+/// Marque un téléchargement arrêté par la fermeture de l'application : il repartira seul.
+const RESUME: &str = ".resume";
 
 fn beside(dest: &Path, suffix: &str) -> PathBuf {
     let mut name = dest.as_os_str().to_owned();
@@ -144,7 +146,7 @@ pub fn stop(dest: &Path) {
 /// complet n'est jamais touché.
 pub fn discard(dest: &Path) {
     stop(dest);
-    for suffix in [".part", ".job", ".status", ".lock"] {
+    for suffix in [".part", ".job", ".status", ".lock", RESUME] {
         let _ = std::fs::remove_file(beside(dest, suffix));
     }
 }
@@ -156,7 +158,15 @@ static OWN_WORKERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::
 pub fn stop_own_workers() {
     let own = OWN_WORKERS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
     for dest in own {
-        stop(&dest);
+        stop_to_resume(&dest);
+    }
+}
+
+/// Arrête le travailleur de `dest` et note qu'il faudra le relancer.
+fn stop_to_resume(dest: &Path) {
+    if running(dest) {
+        let _ = std::fs::write(beside(dest, RESUME), "");
+        stop(dest);
     }
 }
 
@@ -443,6 +453,20 @@ impl Board {
         self.entries.iter().filter(|e| !(e.info.paused || e.info.finished || e.info.error)).count()
     }
 
+    /// Relance ce que la dernière fermeture de l'application a arrêté.
+    pub fn resume_stopped(&mut self) {
+        for name in self.names_on_disk() {
+            let dest = self.dest(&name);
+            if std::fs::remove_file(beside(&dest, RESUME)).is_ok() {
+                if let Some(job) = read_job(&dest) {
+                    if let Err(err) = self.start(&name, &job) {
+                        crate::zlog!("[zk] reprise de {name} : {err}");
+                    }
+                }
+            }
+        }
+    }
+
     /// Démarre ou reprend `name`.
     pub fn start(&mut self, name: &str, job: &Job) -> io::Result<Result<(), Refusal>> {
         self.refresh();
@@ -533,6 +557,22 @@ mod tests {
         assert_eq!(list.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["a.zim", "old.zim"]);
         assert!(list.iter().all(|d| d.paused && !d.finished));
         assert_eq!((list[0].percent, list[0].total, list[1].total, list[1].done), (25, 1000, 0, 3));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_what_closing_stopped_starts_again_and_only_once() {
+        let dir = temp("resume");
+        for name in ["a.zim", "b.zim"] {
+            std::fs::write(dir.join(format!("{name}.part")), b"123").unwrap();
+            write_job(&dir.join(name), &job()).unwrap();
+        }
+        std::fs::write(dir.join("a.zim.resume"), "").unwrap();
+        let mut b = Board::new(&dir, no_spawn);
+        b.resume_stopped();
+        let paused: Vec<_> = b.infos().iter().map(|d| (d.name.clone(), d.paused)).collect();
+        assert_eq!(paused, [("a.zim".to_string(), false), ("b.zim".to_string(), true)]);
+        assert!(!dir.join("a.zim.resume").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

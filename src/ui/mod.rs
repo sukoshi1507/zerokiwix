@@ -953,8 +953,13 @@ pub fn set_behind(on: bool) {
     BEHIND.store(on, Ordering::Relaxed);
 }
 
-/// A demo is showing (help, downloads page): it needs every frame, and the screen on.
+/// The screen must stay on: the help demo is showing. The downloads page lets it go dark, since the downloads go on.
 pub fn keeps_awake() -> bool {
+    HELP_OPEN.load(Ordering::Relaxed)
+}
+
+/// A demo is moving (help, downloads page): it needs every frame.
+pub fn animating() -> bool {
     HELP_OPEN.load(Ordering::Relaxed) || UI.get().is_some_and(|ui| ui.current_screen() == Screen::Downloads && overlay_code() == 0)
 }
 

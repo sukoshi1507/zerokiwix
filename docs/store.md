@@ -1,8 +1,8 @@
 # Publication sur le CardputerZero AppStore
 
-**1.0.2 soumise le 2026-12-03**, à la place de la 1.0.1
-(<https://github.com/CardputerZero/packages/pull/1257>, fermée), en attente de la
-vidéo et de la fusion par un mainteneur. `czdev publish` n'est lancé que sur décision du
+**1.0.3 soumise le 2026-12-03**, à la place des 1.0.1 et 1.0.2 (PR 1257 et 1271,
+fermées). Vidéo jointe à la release GitHub `v1.0.3` ; en attente de la fusion par
+un mainteneur. `czdev publish` n'est lancé que sur décision du
 propriétaire.
 
 ## Ce qui est prêt
@@ -74,7 +74,7 @@ peut être joint à la release GitHub.
 
 ## Publier (par le propriétaire)
 
-Version publiée en dernier : la **1.0.2**. Une fois la vidéo prête, ces commandes
+Version publiée en dernier : la **1.0.3**. Une fois la vidéo prête, ces commandes
 (procédure reprise des applications sœurs) :
 
 ```sh
@@ -89,7 +89,7 @@ gh repo sync sukoshi1507/packages
 GIT_CONFIG_COUNT=1 \
 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf \
 GIT_CONFIG_VALUE_0=git@github.com: \
-~/AppBuilder/czdev publish --deb dist/Zerokiwix_1.0.2_rev1_arm64.deb
+~/AppBuilder/czdev publish --deb dist/Zerokiwix_1.0.3_rev1_arm64.deb
 ```
 
 Puis poster la vidéo dans la PR ouverte sur `CardputerZero/packages`. Les

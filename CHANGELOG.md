@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 (2026-12-03)
+
+- Gh0st OS : l'écran peut s'éteindre sur la page des téléchargements (ils
+  continuent) ; seule l'aide le garde allumé.
+- Gh0st OS : les téléchargements arrêtés par la fermeture de l'application
+  repartent seuls à la réouverture (il fallait `Entrée`).
+
 ## 1.0.2 (2026-12-03)
 
 - Gh0st OS : en arrière-plan (Fn+K) ou écran éteint, les téléchargements et le

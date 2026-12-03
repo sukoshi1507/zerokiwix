@@ -52,7 +52,7 @@ Sur le Cardputer Zero (Debian ARM64, Gh0st OS avec APPLaunch) :
 3. Installez-le avec ses dépendances :
 
 ```sh
-sudo apt install ./Zerokiwix_1.0.2_rev1_arm64.deb
+sudo apt install ./Zerokiwix_1.0.3_rev1_arm64.deb
 ```
 
 Zerokiwix apparaît alors dans le lanceur.
@@ -139,7 +139,7 @@ l'utilisateur. Aucun service permanent n'est installé.
 **Sous Gh0st OS** (application isolée, sans unités systemd) : passer à une autre
 application (`Fn+K`) ou laisser l'écran s'éteindre laisse tourner téléchargements
 et serveur ; **quitter** l'application les arrête, et les téléchargements
-reprennent là où ils en étaient.
+repartent seuls, là où ils en étaient, à la réouverture.
 
 Pour les voir en ligne de commande :
 

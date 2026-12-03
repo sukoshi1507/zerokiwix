@@ -63,6 +63,7 @@ pub async fn run() {
     );
     // Les téléchargements laissés en route (ou toujours actifs) reviennent.
     let mut board = Board::new(&lib_dir, jobs::spawn_worker);
+    board.resume_stopped();
     let mut doomed: Option<(String, Instant)> = None;
 
     // État initial : bibliothèque locale + première page du catalogue.
