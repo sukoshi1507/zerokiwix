@@ -14,6 +14,9 @@
 //! | `X.zim.status` | travailleur | état, octets, vitesse, message |
 //! | `X.zim.lock` | travailleur | verrou tenu tant qu'il vit, et son PID |
 //!
+//! Après une coupure réseau, le travailleur reste en vie et réessaie seul
+//! (état `retry`), voir [`Retries`].
+//!
 //! Pause = arrêter le travailleur ; reprise = en relancer un, qui repart de la
 //! taille du `.part` (`Range`).
 
@@ -27,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use super::manager::{Download, NoSpace};
+use super::manager::{Download, Failure, NoSpace, Progress};
 use crate::i18n;
 use crate::library::human_size;
 use crate::state::DlInfo;
@@ -38,6 +41,13 @@ pub const MAX_RUNNING: usize = 4;
 pub const MAX_LISTED: usize = 8;
 /// Délai laissé à un travailleur pour prendre son verrou.
 const STARTING: Duration = Duration::from_secs(8);
+/// Échecs d'affilée, sans rien recevoir, avant d'abandonner (~16 minutes).
+const MAX_FAILURES: u32 = 20;
+/// Octets nouveaux qui remettent le compte des échecs à zéro.
+const GAINED: u64 = 1024 * 1024;
+/// Attente maximale d'une connexion, puis d'un paquet sur un flux ouvert.
+const CONNECT: Duration = Duration::from_secs(20);
+const SILENCE: Duration = Duration::from_secs(60);
 const SUFFIXES: [&str; 3] = [".part", ".job", ".status"];
 
 fn beside(dest: &Path, suffix: &str) -> PathBuf {
@@ -170,14 +180,56 @@ pub fn spawn_worker(dest: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Les nouveaux essais après une coupure.
+struct Retries {
+    /// Le plus d'octets jamais obtenus : seul un vrai progrès au-delà rend
+    /// du crédit (un serveur qui repart toujours de zéro finit par lasser).
+    best: u64,
+    failures: u32,
+}
+
+impl Retries {
+    fn new(have: u64) -> Retries {
+        Retries { best: have, failures: 0 }
+    }
+
+    /// Délai avant le prochain essai, ou `None` pour abandonner.
+    fn after_failure(&mut self, have: u64) -> Option<Duration> {
+        if have >= self.best.saturating_add(GAINED) {
+            self.best = have;
+            self.failures = 0;
+        }
+        self.failures += 1;
+        (self.failures <= MAX_FAILURES).then(|| Duration::from_secs((1u64 << self.failures.min(6)).min(60)))
+    }
+}
+
+fn received(dest: &Path) -> u64 {
+    std::fs::metadata(beside(dest, ".part")).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Message d'échec définitif, assez court pour l'écran.
+fn failure_message(err: &anyhow::Error) -> String {
+    if let Some(n) = err.downcast_ref::<NoSpace>() {
+        return i18n::no_space(&human_size(n.need), &human_size(n.free));
+    }
+    match Failure::of(err) {
+        Failure::Network => i18n::err_network().to_string(),
+        Failure::Server(code) => i18n::err_http(code),
+        Failure::Local => i18n::err_download(&format!("{err:#}")),
+    }
+}
+
 /// Corps du processus travailleur.
 pub async fn work(dest: &Path) -> Result<()> {
     let Some(_lock) = acquire(dest).context("verrou")? else { return Ok(()) };
     let job = read_job(dest).context("fiche de téléchargement absente")?;
-    let http = reqwest::Client::builder().user_agent(concat!("zerokiwix/", env!("CARGO_PKG_VERSION"))).build()?;
-    let mut dl = Download::new(job.url, dest);
-    dl.expected = job.size;
-    let prog = std::sync::Arc::clone(&dl.progress);
+    let http = reqwest::Client::builder()
+        .user_agent(concat!("zerokiwix/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(CONNECT)
+        .read_timeout(SILENCE)
+        .build()?;
+    let prog = std::sync::Arc::new(Progress::default());
     let report = |state: &str, message: &str| {
         write_status(
             dest,
@@ -188,29 +240,41 @@ pub async fn work(dest: &Path) -> Result<()> {
             message,
         )
     };
-    let task = dl.run(http);
-    tokio::pin!(task);
-    let mut every = tokio::time::interval(Duration::from_secs(1));
-    let result = loop {
-        tokio::select! {
-            r = &mut task => break r,
-            _ = every.tick() => { let _ = report("running", ""); }
-        }
-    };
-    match result {
-        Ok(()) => {
+    let mut retries = Retries::new(received(dest));
+    loop {
+        let resume_at = received(dest);
+        let mut dl = Download::new(job.url.clone(), dest);
+        dl.expected = job.size;
+        dl.progress = std::sync::Arc::clone(&prog);
+        let task = dl.run(http.clone());
+        tokio::pin!(task);
+        let mut every = tokio::time::interval(Duration::from_secs(1));
+        let result = loop {
+            tokio::select! {
+                r = &mut task => break r,
+                _ = every.tick() => {
+                    // Après un échec, « en cours » seulement quand des octets arrivent.
+                    let waiting = retries.failures > 0 && prog.done.load(Ordering::Relaxed) <= resume_at;
+                    let _ = report(if waiting { "retry" } else { "running" }, "");
+                }
+            }
+        };
+        let Err(err) = result else {
             report("done", "")?;
             let _ = std::fs::remove_file(beside(dest, ".job"));
-        }
-        Err(err) => {
-            let message = match err.downcast_ref::<NoSpace>() {
-                Some(n) => i18n::no_space(&human_size(n.need), &human_size(n.free)),
-                None => i18n::err_download(&format!("{err:#}")),
-            };
-            report("error", &message)?;
-        }
+            return Ok(());
+        };
+        let have = received(dest);
+        let delay = if Failure::of(&err).transient() { retries.after_failure(have) } else { None };
+        prog.speed.store(0, Ordering::Relaxed);
+        let Some(delay) = delay else {
+            report("error", &failure_message(&err))?;
+            return Ok(());
+        };
+        prog.done.store(have, Ordering::Relaxed);
+        report("retry", "")?;
+        tokio::time::sleep(delay).await;
     }
-    Ok(())
 }
 
 // --- La liste --------------------------------------------------------------
@@ -309,6 +373,7 @@ impl Board {
             paused: !alive && !starting && !finished && !error,
             finished,
             error,
+            retrying: alive && state == "retry",
         };
         (info, field(&status, "message").unwrap_or("").to_string())
     }
@@ -394,6 +459,7 @@ impl Board {
                 e.info.paused = false;
                 e.info.error = false;
                 e.info.finished = false;
+                e.info.retrying = false;
                 e.starting = Some(Instant::now());
             }
             None => self.entries.push(Entry { info, starting: Some(Instant::now()) }),
@@ -499,6 +565,58 @@ mod tests {
         assert!(dir.join("a.zim").exists(), "un .zim complet n'est jamais effacé");
         b.remove("b.zim");
         assert!(!dir.join("b.zim.job").exists() && b.infos().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn retries_back_off_and_progress_restores_the_credit() {
+        let mut r = Retries::new(0);
+        let delays: Vec<u64> = (0..7).map(|_| r.after_failure(0).unwrap().as_secs()).collect();
+        assert_eq!(delays, [2, 4, 8, 16, 32, 60, 60]);
+        assert_eq!(r.after_failure(GAINED).unwrap().as_secs(), 2);
+        assert_eq!(r.after_failure(10).unwrap().as_secs(), 4, "repartir de zéro ne compte pas");
+        for _ in 2..MAX_FAILURES {
+            assert!(r.after_failure(0).is_some());
+        }
+        assert!(r.after_failure(0).is_none());
+    }
+
+    /// Un serveur local coupe au milieu du fichier : le travailleur reprend
+    /// seul, là où il s'était arrêté.
+    #[tokio::test]
+    async fn a_cut_connection_is_resumed_without_help() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = temp("cut");
+        let dest = dir.join("a.zim");
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/a.zim", listener.local_addr().unwrap());
+        write_job(&dest, &Job { url, size: None }).unwrap();
+        let served = data.clone();
+        let server = tokio::spawn(async move {
+            let mut ranges = Vec::new();
+            for turn in 0..2 {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).await.unwrap();
+                let request = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let from: usize = request
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range: bytes=")?.trim_end_matches('-').parse().ok())
+                    .unwrap_or(0);
+                ranges.push(from);
+                let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", served.len() - from);
+                s.write_all(head.as_bytes()).await.unwrap();
+                let to = if turn == 0 { served.len() / 2 } else { served.len() };
+                s.write_all(&served[from..to]).await.unwrap();
+                s.shutdown().await.unwrap();
+            }
+            ranges
+        });
+        work(&dest).await.unwrap();
+        assert_eq!(server.await.unwrap(), [0, data.len() / 2]);
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

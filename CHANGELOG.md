@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 (2026-12-03)
+
+- Downloads retry on their own after a network cut or a stalled connection, and
+  show it; shorter error messages.
+- The language can be changed from the System screen (and still from the
+  catalog).
+
 ## 1.0.0 (2026-12-02)
 
 - Colour code of the ZeroStack family (red frame, yellow corners) and a home

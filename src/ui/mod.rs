@@ -83,8 +83,10 @@ const CAT_NAV: usize = 3;
 const DL_SLOTS: usize = crate::download::jobs::MAX_LISTED;
 /// Réseaux Wi-Fi affichés.
 const WIFI_ROWS: usize = 4;
-/// Lignes de l'écran Système : scan, Wi-Fi, point d'accès, Éteindre.
-const SYS_WIFI_FROM: usize = 1;
+/// Lignes de l'écran Système : langue, scan, Wi-Fi, point d'accès, Éteindre.
+const SYS_LANG: usize = 0;
+const SYS_SCAN: usize = SYS_LANG + 1;
+const SYS_WIFI_FROM: usize = SYS_SCAN + 1;
 const SYS_HOTSPOT: usize = SYS_WIFI_FROM + WIFI_ROWS;
 const SYS_OFF: usize = SYS_HOTSPOT + 1;
 
@@ -507,6 +509,9 @@ fn on_pause(_: &Event<'_>, i: u32) {
 fn on_wifi(_: &Event<'_>, i: u32) {
     state::push_cmd(Cmd::WifiConnect(i));
 }
+fn on_lang(_: &Event<'_>, _: u32) {
+    state::push_cmd(Cmd::ToggleLang);
+}
 fn on_wifi_scan(_: &Event<'_>, _: u32) {
     state::push_cmd(Cmd::WifiScan);
 }
@@ -814,6 +819,8 @@ fn dl_status(d: &DlState) -> (String, u32) {
         (i18n::dl_paused_size(&human_size(d.done)), theme::WARN)
     } else if d.paused {
         (i18n::dl_paused(d.percent), theme::WARN)
+    } else if d.retrying {
+        (i18n::dl_retry(d.percent), theme::WARN)
     } else {
         (i18n::dl_running(d.percent, d.speed / 1024), theme::TEXT)
     }
@@ -841,7 +848,7 @@ fn dl_view(ui: &Ui) -> dlshow::View {
                 dlshow::State::Failed
             } else if d.finished {
                 dlshow::State::Done
-            } else if d.paused {
+            } else if d.paused || d.retrying {
                 dlshow::State::Paused
             } else {
                 dlshow::State::Running
@@ -1320,6 +1327,7 @@ fn build_system(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<SysUi> {
     drop(p);
 
     let mut rows = Vec::with_capacity(SYS_OFF + 1);
+    rows.push(make_row(lv, page, "", None, 0, on_lang, false)?);
     rows.push(make_row(lv, page, "", None, 0, on_wifi_scan, false)?);
     for i in 0..WIFI_ROWS {
         rows.push(make_row(lv, page, "", None, i as u32, on_wifi, false)?);
@@ -1335,13 +1343,15 @@ fn build_system(lv: &mut Lvgl, page: &Handle<Obj>) -> Result<SysUi> {
     }
     text_color(lv, info, theme::TEXT);
     set_hidden(lv, log, true);
-    set_static(lv, rows[0].name, || i18n::scan_btn().to_string());
+    set_static(lv, rows[SYS_LANG].name, || i18n::lang_btn());
+    set_static(lv, rows[SYS_SCAN].name, || i18n::scan_btn().to_string());
     set_static(lv, rows[SYS_HOTSPOT].name, || i18n::hotspot_btn().to_string());
     // « Éteindre » : dernière ligne, jamais sur l'Accueil (§13.1).
     set_static(lv, rows[SYS_OFF].name, || i18n::poweroff_btn().to_string());
     for (i, r) in rows.iter().enumerate() {
         let icon = match i {
-            0 => Icon::Refresh,
+            SYS_LANG => Icon::Globe,
+            SYS_SCAN => Icon::Refresh,
             SYS_HOTSPOT => Icon::Hotspot,
             SYS_OFF => Icon::Power,
             _ => Icon::Wifi,

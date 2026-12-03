@@ -2,7 +2,7 @@
 //!
 //! Règle de la famille : jamais de texte en dur dans un écran — tout passe
 //! par ici. La langue est [`crate::state::LANG`] (index de [`Lang`]), basculée
-//! par `Cmd::ToggleLang` depuis l'écran Catalogue.
+//! par `Cmd::ToggleLang` depuis les écrans Système et Catalogue.
 //!
 //! Les textes fixes sont donnés à [`t`] dans l'ordre FR, EN, JA, ZH. Ceux
 //! qui interpolent un nombre ou un nom renvoient `String` (l'ordre des mots
@@ -239,6 +239,19 @@ pub fn dl_done(size: &str) -> String {
 
 pub fn dl_paused(percent: u8) -> String {
     format!("‖ {percent}%")
+}
+
+/// Coupure réseau, nouvel essai à venir.
+pub fn dl_retry(percent: u8) -> String {
+    format!("{} {percent}%", t(["Réseau…", "Network…", "再接続…", "重连…"]))
+}
+
+pub fn err_network() -> &'static str {
+    t(["Réseau coupé : Entrée pour reprendre", "Network lost: Enter to resume", "通信切断：Enter で再開", "网络中断：按 Enter 继续"])
+}
+
+pub fn err_http(code: u16) -> String {
+    format!("{} {code}", t(["Erreur du serveur : HTTP", "Server error: HTTP", "サーバーエラー：HTTP", "服务器错误：HTTP"]))
 }
 
 pub fn dl_paused_size(size: &str) -> String {

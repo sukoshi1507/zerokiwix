@@ -90,6 +90,8 @@ pub struct DlInfo {
     pub paused: bool,
     pub finished: bool,
     pub error: bool,
+    /// Coupure réseau : le travailleur attend avant de réessayer.
+    pub retrying: bool,
 }
 
 static CMDQ: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());

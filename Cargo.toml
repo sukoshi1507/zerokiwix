@@ -1,6 +1,6 @@
 [package]
 name = "zerokiwix"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 rust-version = "1.89"
 description = "Lanceur et gestionnaire Kiwix pour Cardputer Zero / Raspberry Pi CM0 (sans X11/Wayland)"

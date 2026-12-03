@@ -337,6 +337,7 @@ fn seed(lang: u8) {
             paused: false,
             finished: false,
             error: false,
+            retrying: false,
         },
         state::DlInfo {
             name: wiktionary,
@@ -347,6 +348,7 @@ fn seed(lang: u8) {
             paused: true,
             finished: false,
             error: false,
+            retrying: false,
         },
         state::DlInfo {
             name: gutenberg,
@@ -357,6 +359,7 @@ fn seed(lang: u8) {
             paused: false,
             finished: true,
             error: false,
+            retrying: false,
         },
     ]));
     state::push_msg(UiMsg::Log(format!("{wikipedia} — 42 %")));

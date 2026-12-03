@@ -44,6 +44,17 @@ commentaire de la PR. Un mainteneur la regarde avant de fusionner.
 - Ne pas filmer l'écran **Système après un scan** (noms des réseaux voisins),
   ni la saisie du mot de passe. L'accueil affiche l'adresse IP locale.
 
+Un téléphone inscrit la position GPS dans le fichier : publier une copie sans
+métadonnées (GitHub limite la pièce jointe à 10 Mo avec un compte gratuit) :
+
+```sh
+ffmpeg -i video.MOV -map 0:v:0 -map 0:a:0 -map_metadata -1 -map_chapters -1 \
+  -vf "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,scale=1280:-2,format=yuv420p" \
+  -c:v libx264 -crf 25 -maxrate 2000k -bufsize 4000k -c:a aac -b:a 96k dist/zerokiwix-demo.mp4
+```
+
+(la chaîne `zscale`/`tonemap` convertit une vidéo HDR ; l'enlever sinon.)
+
 ### Plan proposé (60 à 90 secondes)
 
 | Durée | À montrer |
@@ -61,9 +72,8 @@ peut être joint à la release GitHub.
 
 ## Publier (par le propriétaire)
 
-La **1.0.0** est prête : commit, tag et release GitHub avec le `.deb` sont
-faits. Il reste la vidéo, puis ces commandes (procédure reprise des
-applications sœurs) :
+Version à publier : la **1.0.1**. Une fois la vidéo prête, ces commandes
+(procédure reprise des applications sœurs) :
 
 ```sh
 # 1. paquet de la version à publier
@@ -77,7 +87,7 @@ gh repo sync sukoshi1507/packages
 GIT_CONFIG_COUNT=1 \
 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf \
 GIT_CONFIG_VALUE_0=git@github.com: \
-~/AppBuilder/czdev publish --deb dist/Zerokiwix_1.0.0_rev1_arm64.deb
+~/AppBuilder/czdev publish --deb dist/Zerokiwix_1.0.1_rev1_arm64.deb
 ```
 
 Puis poster la vidéo dans la PR ouverte sur `CardputerZero/packages`. Les

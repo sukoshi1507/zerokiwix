@@ -1,7 +1,7 @@
 {
   "app_name": "ZeroKiwix",
   "package_name": "zerokiwix",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Offline Kiwix library and server for the CardputerZero",
   "store": {
     "summary": "Carry Wikipedia offline: download ZIM files and serve them over Wi-Fi",

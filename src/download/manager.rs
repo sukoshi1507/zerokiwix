@@ -33,6 +33,45 @@ impl std::fmt::Display for NoSpace {
 
 impl std::error::Error for NoSpace {}
 
+/// Le serveur a répondu par un statut d'échec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HttpStatus(pub u16);
+
+impl std::fmt::Display for HttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "HTTP {}", self.0)
+    }
+}
+
+impl std::error::Error for HttpStatus {}
+
+/// D'où vient un échec : décide s'il vaut la peine de réessayer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// Connexion impossible, coupée ou muette.
+    Network,
+    /// Statut HTTP d'échec.
+    Server(u16),
+    /// Carte SD, adresse invalide… : réessayer ne changerait rien.
+    Local,
+}
+
+impl Failure {
+    pub fn of(err: &anyhow::Error) -> Failure {
+        if let Some(s) = err.downcast_ref::<HttpStatus>() {
+            Failure::Server(s.0)
+        } else if err.downcast_ref::<reqwest::Error>().is_some_and(|e| !e.is_builder()) {
+            Failure::Network
+        } else {
+            Failure::Local
+        }
+    }
+
+    pub fn transient(self) -> bool {
+        matches!(self, Failure::Network | Failure::Server(408 | 429 | 500..=599))
+    }
+}
+
 /// `remaining` octets restent à écrire, `reclaimed` seront libérés par
 /// l'écrasement d'un fichier existant, `free` sont libres aujourd'hui.
 fn check_room(remaining: u64, reclaimed: u64, free: u64) -> Result<(), NoSpace> {
@@ -128,7 +167,7 @@ impl Download {
         let append = status == reqwest::StatusCode::PARTIAL_CONTENT;
         if !append && !status.is_success() {
             prog.error.store(true, Ordering::Relaxed);
-            anyhow::bail!("HTTP {status}");
+            return Err(HttpStatus(status.as_u16()).into());
         }
         // Réponse complète (200) : on repart de zéro.
         let start = if append { existing } else { 0 };

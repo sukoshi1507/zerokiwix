@@ -51,7 +51,7 @@ Sur le Cardputer Zero (Debian ARM64, Gh0st OS avec APPLaunch) :
 3. Installez-le avec ses dépendances :
 
 ```sh
-sudo apt install ./Zerokiwix_1.0.0_rev1_arm64.deb
+sudo apt install ./Zerokiwix_1.0.1_rev1_arm64.deb
 ```
 
 Zerokiwix apparaît alors dans le lanceur.
@@ -100,9 +100,9 @@ servir. Dans un champ de saisie, toutes les lettres redeviennent des lettres.
 | **Accueil** | six tuiles à icônes : `Z`/`C` et `F`/`X` s'y déplacent dans les quatre sens ; sous chaque tuile, l'essentiel (fichiers, téléchargements à finir, serveur, mémoire) |
 | **Bibliothèque** | `Entrée` coche un fichier ; « Rafraîchir » relit le dossier |
 | **Recherche / Catalogue** | langue en première ligne ; « Précédent » et « Suivant » en bas |
-| **Téléchargements** | `Entrée` pause ou reprise ; `D` **deux fois** efface un fichier incomplet (sur une ligne terminée, la retire seulement) ; `M` son. Le cube rebondit quand ça télécharge, se pose en pause, passe au vert à la fin |
+| **Téléchargements** | après une coupure réseau, nouvel essai automatique (« Réseau… »), abandon après environ 16 minutes sans rien recevoir ; `Entrée` pause ou reprise ; `D` **deux fois** efface un fichier incomplet (sur une ligne terminée, la retire seulement) ; `M` son. Le cube rebondit quand ça télécharge, se pose en pause, passe au vert à la fin |
 | **Serveur** | démarrer, arrêter, adresse à ouvrir |
-| **Système** | analyse Wi-Fi, connexion, point d'accès, extinction |
+| **Système** | langue en première ligne ; analyse Wi-Fi, connexion, point d'accès, extinction |
 | **Aide** | `Z`/`C` changent de scène, `M` son, `Échap` ferme |
 
 ## Fonctionnement
