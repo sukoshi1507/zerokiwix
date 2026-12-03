@@ -8,9 +8,9 @@
 //! * pas de shell : `sudo` reçoit directement les arguments de la
 //!   commande à exécuter.
 //!
-//! Le lanceur APPLaunch transmet `--sudo sudo` (§10.6) : c'est le mot
-//! `sudo` de la ligne `Exec` qui autorise Gh0st OS à lever la sandbox
-//! bwrap (`NoNewPrivs=1` — sans ce mot, `sudo` refuse toujours).
+//! Depuis Gh0st OS 0.6.0, `sudo` ne peut rien donner dans la sandbox bwrap
+//! (`NoNewPrivs=1`) : seul l'utilisateur en sort l'app, dans Réglages > Apps >
+//! ZeroKiwix, en désactivant l'isolation.
 
 use crate::i18n;
 use std::io::{Read, Write};
@@ -47,9 +47,7 @@ fn parse_no_new_privs(status: &str) -> bool {
 }
 
 /// La commande d'élévation utilisée pour obtenir root : `sudo`, ou le
-/// chemin donné par le lanceur avec `--sudo` quand c'est un sudo. Le
-/// `.desktop` APPLaunch écrit `--sudo sudo` pour que l'OS sache, dès la
-/// ligne `Exec`, que cette app demande root (§10.5/§10.6).
+/// chemin donné avec `--sudo` quand c'est un sudo.
 pub fn sudo_command(requested: Option<&str>) -> String {
     match requested {
         Some(c) if std::path::Path::new(c).file_name().is_some_and(|n| n == "sudo") => c.to_owned(),
@@ -57,7 +55,7 @@ pub fn sudo_command(requested: Option<&str>) -> String {
     }
 }
 
-/// Commande d'élévation transmise par le lanceur (`--sudo sudo`).
+/// Commande d'élévation (option `--sudo`).
 static ELEVATION: Mutex<String> = Mutex::new(String::new());
 
 /// Enregistre la commande d'élévation du lanceur ; toute autre valeur

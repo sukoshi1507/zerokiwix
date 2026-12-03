@@ -50,19 +50,13 @@ cat > "$STAGE/usr/share/APPLaunch/applications/zerokiwix.desktop" <<'DESKTOP'
 Type=Application
 Name=ZeroKiwix
 Comment=Read offline Kiwix archives (ZIM)
-Exec=/usr/bin/zerokiwix --sudo sudo
+Exec=/usr/bin/zerokiwix
 Icon=share/images/zerokiwix.png
 Terminal=false
 Categories=Education;Utility;
 StartupNotify=false
 DESKTOP
 chmod 644 "$STAGE/usr/share/APPLaunch/applications/zerokiwix.desktop"
-
-# L'app a besoin de sudo (§10.5) et Gh0st OS ne la lance hors de son bwrap (où
-# sudo ne peut rien donner) que si un mot de la ligne `Exec` est `sudo` :
-# `--sudo sudo` nomme la commande réellement utilisée. Échouer si c'est perdu.
-grep -Eq '^Exec=.*[[:space:]]sudo([[:space:]]|$)' "$STAGE/usr/share/APPLaunch/applications/zerokiwix.desktop" || {
-    echo "the Exec line must contain a sudo word (see the comment above)" >&2; exit 1; }
 
 install -m 644 "$ROOT/README.md" "$STAGE/usr/share/doc/zerokiwix/README.md"
 if [ -f "$ROOT/LICENSE" ]; then

@@ -454,7 +454,7 @@ pub fn pw_refused() -> &'static str {
 }
 
 pub fn pw_sandbox() -> &'static str {
-    t(["Élévation refusée : sandbox bwrap (NoNewPrivs).", "Elevation denied: bwrap sandbox (NoNewPrivs).", "権限昇格不可：bwrap サンドボックス (NoNewPrivs)", "无法提权：bwrap 沙盒 (NoNewPrivs)"])
+    t(["sudo bloqué : désactivez Isolation (Réglages > Apps).", "sudo blocked: turn Isolation off (Settings > Apps).", "sudo 不可：設定 > Apps で Isolation をオフ", "sudo 被拦截：请在 设置 > Apps 关闭 Isolation"])
 }
 
 /// Échec `sudo` : le détail de la commande vient du backend.

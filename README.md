@@ -272,7 +272,7 @@ zerokiwix/
 | « Cette édition n'est plus au catalogue » | un vieux fichier incomplet a été remplacé par une édition plus récente : `D` deux fois, puis retéléchargez |
 | Téléchargement refusé | place insuffisante sur la carte SD (64 Mo de marge exigés), ou 4 déjà actifs |
 | Pas de son | touche `M` ; vérifiez `pw-cat` ou `aplay` et le volume du système |
-| Le mot de passe ne sert à rien | l'application tourne dans une sandbox qui interdit `sudo` : lancez-la depuis APPLaunch |
+| Le mot de passe ne sert à rien | Gh0st OS 0.6.0 lance l'application dans une sandbox qui interdit `sudo` : Réglages > Apps > ZeroKiwix, désactivez Isolation, puis relancez |
 
 ## Limites connues
 

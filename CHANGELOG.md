@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Gh0st OS 0.6.0 no longer lets the `--sudo sudo` words of the `Exec` line take
+  an app out of its sandbox, so they are gone. For shutdown, the access point
+  and protected Wi-Fi, turn Isolation off in Settings > Apps > ZeroKiwix; the
+  message and the README say so.
+
 ## 1.0.1 (2026-12-03)
 
 - Downloads retry on their own after a network cut or a stalled connection, and

@@ -557,6 +557,7 @@ ssh <hote> 'cat /tmp/zk.log'
 | 2026-12-02 | Claude | **Version 1.0.0** à la demande du propriétaire (« tout sauf la publication ») : version montée, commit, push, tag `v1.0.0`, release GitHub avec le `.deb`. **Store non publié** (`czdev publish` non lancé) ; vidéo à faire par le propriétaire. |
 | 2026-12-03 | Claude | **1.0.1**, commit, tag et release à la demande du propriétaire. La vidéo du propriétaire montrait des téléchargements en ERREUR (coupures réseau). Le travailleur réessaie seul (état `retry`, 2→60 s, 20 échecs sans progrès au plus), coupe un flux muet après 60 s, messages courts ; ligne **Langue** en tête de Système. 55 tests ; sur la carte : reprise après coupure contre un serveur local, affichage « Réseau… », changement de langue (touches simulées). Non vérifié : vraie coupure Wi-Fi, flux figé, installation du paquet. Vidéo : contient le GPS, copie nettoyée dans `dist/` (voir `docs/store.md`). **Store non publié.** |
 | 2026-12-03 | Claude | **Publication au store** à la demande du propriétaire : `czdev publish` de la 1.0.1, PR https://github.com/CardputerZero/packages/pull/1257 (CI `validate` réussie). Première version : attend la vidéo en commentaire (copie sans GPS `dist/zerokiwix-demo.mp4`, déposée par le propriétaire) puis la fusion par un mainteneur. |
+| 2026-12-03 | Claude | **Gh0st OS 0.6.0 : `--sudo sudo` retiré de `Exec`** (et le garde-fou de `build-deb.sh`) : l'OS ne sort plus aucune app du bac à sable sur ce critère. Message et README renvoient à Réglages > Apps > ZeroKiwix > Isolation désactivée. **Vérifié sur carte par le propriétaire** : le paquet `1.0.1-rev2` fonctionne ; `sudo -S` isolation désactivée confirmé sur ZeroMount. Commit et push sans release ni store (pas encore prêt). |
 
 ## 10. Intégration à la famille ZeroStack (OBLIGATOIRE)
 
@@ -648,12 +649,12 @@ propriétaire, appliquée dans `zeromount`, `App::on_key` / `nav_alias`) :
 ### 10.5 Droits, sandbox et `sudo` (Gh0st OS)
 
 Cible réelle : **Gh0st OS** (Debian 13, glibc 2.41), qui lance chaque app dans un **bwrap** avec `NoNewPrivs=1`
-(`sudo` y est inutilisable) **sauf si un mot de la ligne `Exec` du `.desktop` est `sudo`** (ou pkexec/doas/su/run0/gksudo).
+(`sudo` y est inutilisable). **Depuis Gh0st OS 0.6.0, aucun mot de la ligne `Exec` n'en fait sortir l'app** : seul
+l'utilisateur le peut (Réglages > Apps > ZeroKiwix > Isolation désactivée).
 
 - Zerokiwix a besoin de droits root pour : `poweroff`, `nmcli` (Wi-Fi selon la configuration polkit), éventuellement
   `/dev/fb0` et `/dev/input`. **N'ajoute jamais de règle sudoers.** Modèle à suivre : `../zeromount/crates/zeromount-core/src/root.rs`
-  (`sudo -S -k -p ""`, mot de passe saisi sur l'appareil, gardé **en mémoire seulement** et effacé, jamais stocké) et le
-  garde-fou de `../zeromount/packaging/build-deb.sh` (le build **échoue** si `Exec=` perd son mot `sudo`).
+  (`sudo -S -k -p ""`, mot de passe saisi sur l'appareil, gardé **en mémoire seulement** et effacé, jamais stocké).
 - `kiwix-serve` lui-même **ne demande pas root** : lance-le comme l'utilisateur, jamais via sudo.
 - Pas de **service en arrière-plan** permanent (règle de la famille) : `kiwix-serve` est un enfant de l'app, arrêté proprement
   à la sortie. Si une tâche doit survivre à l'app (ex. téléchargement d'un gros `.zim`), fais comme `zeromount` :
@@ -670,7 +671,7 @@ Cible réelle : **Gh0st OS** (Debian 13, glibc 2.41), qui lance chaque app dans 
 Copie `../zeromount/packaging/build-deb.sh` (script `sh`, sortie `dist/Zerokiwix_<version>_rev1_arm64.deb`) et adapte :
 
 - binaire dans `/usr/bin/zerokiwix` ; `.desktop` dans `/usr/share/APPLaunch/applications/zerokiwix.desktop` avec
-  `Exec=/usr/bin/zerokiwix --sudo sudo` (si tu utilises sudo, §10.5), `Icon=share/images/zerokiwix.png`,
+  `Exec=/usr/bin/zerokiwix`, `Icon=share/images/zerokiwix.png`,
   `Categories=Education;Utility;` ; icône dans `/usr/share/APPLaunch/share/images/` (générée au §10.1) ;
 - `README.md` et `LICENSE` (MIT) dans `/usr/share/doc/zerokiwix/` ;
 - `DEBIAN/control` : `Architecture: arm64`, `Maintainer: sukoshi1507 <17269210+sukoshi1507@users.noreply.github.com>`,

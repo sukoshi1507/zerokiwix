@@ -114,7 +114,7 @@ fn usage() -> &'static str {
      \n\
      Usage : zerokiwix [options]\n\
      \x20 (sans option)             lancement normal sur /dev/fb0\n\
-     \x20 --sudo <cmd>              commande d'élévation (APPLaunch : --sudo sudo, §10.5)\n\
+     \x20 --sudo <cmd>              autre chemin vers sudo\n\
      \x20 --demo <scène> --png <f>  rend une scène hors matériel dans un PNG\n\
      \x20 --lang fr|en|ja|zh        langue du mode démo (défaut : fr)\n\
      \x20 --frames <n>              itérations LVGL avant capture (défaut : 300)\n\
@@ -126,7 +126,7 @@ fn usage() -> &'static str {
 }
 
 /// Analyse les arguments du processus (options de démo **et** options du
-/// lanceur, par ex. `--sudo sudo` transmis par APPLaunch §10.6).
+/// lanceur, par ex. `--sudo /usr/bin/sudo`).
 ///
 /// `Ok(None)` = mode normal (aucun argument de démo) ; `Ok(Some)` = mode démo.
 pub fn parse() -> Result<Option<Args>> {
