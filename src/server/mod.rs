@@ -10,11 +10,20 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tokio::process::{Child, Command};
+
+use crate::i18n::{self, Step};
+
+/// Un enfant qui a vécu au moins ceci n'a pas « planté en boucle » : le compte
+/// des relances repart de zéro (même idée que `StartLimitIntervalSec`).
+const STABLE: Duration = Duration::from_secs(60);
+/// Relances d'un enfant (sans systemd) avant d'y renoncer.
+const MAX_RESTARTS: u16 = 5;
 
 /// État partagé du serveur (lu par l'UI).
 #[derive(Default)]
@@ -26,7 +35,9 @@ pub struct ServerState {
 
 enum Process {
     /// Unité systemd, suivie par le PID de son processus principal.
-    Unit { pid: u32 },
+    Unit {
+        pid: u32,
+    },
     Child(Child),
 }
 
@@ -36,7 +47,32 @@ pub struct KiwixServer {
     binary: PathBuf,
     port: u16,
     threads: usize,
+    /// Les fichiers à servir au prochain démarrage.
     zims: Vec<PathBuf>,
+    /// Les fichiers que le processus en cours sert vraiment.
+    served: Vec<PathBuf>,
+    /// Depuis quand le processus en cours tourne.
+    since: Instant,
+}
+
+/// Compte une mort d'enfant : faut-il le relancer ? Un serveur resté debout
+/// `STABLE` a rendu son crédit.
+fn may_restart(restarts: &AtomicU16, lived: Duration) -> bool {
+    if lived >= STABLE {
+        restarts.store(0, Ordering::Relaxed);
+    }
+    restarts.fetch_add(1, Ordering::Relaxed) < MAX_RESTARTS
+}
+
+/// Les deux listes désignent-elles les mêmes fichiers (dans n'importe quel ordre) ?
+fn same_files(a: &[PathBuf], b: &[PathBuf]) -> bool {
+    let key = |l: &[PathBuf]| {
+        let mut v: Vec<PathBuf> = l.iter().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone())).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    key(a) == key(b)
 }
 
 fn unit_name(port: u16) -> String {
@@ -80,6 +116,8 @@ impl KiwixServer {
             port,
             threads,
             zims: Vec::new(),
+            served: Vec::new(),
+            since: Instant::now(),
         }
     }
 
@@ -106,6 +144,8 @@ impl KiwixServer {
         let pid = unit_pid(&unit_name(self.port)).await?;
         let zims = std::fs::read(format!("/proc/{pid}/cmdline")).map(|c| zim_args(&c)).unwrap_or_default();
         self.zims = zims.clone();
+        self.served = zims.clone();
+        self.since = Instant::now();
         self.state.port.store(self.port, Ordering::Relaxed);
         self.set(Some(Process::Unit { pid }));
         Some(zims)
@@ -135,13 +175,29 @@ impl KiwixServer {
         Some(unit_pid(&unit).await.unwrap_or(0))
     }
 
-    /// Démarre `kiwix-serve` sur les ZIM sélectionnés.
+    /// Les fichiers demandés ne sont pas ceux que le serveur en cours sert.
+    pub fn needs_restart(&self) -> bool {
+        self.process.is_some() && !same_files(&self.zims, &self.served)
+    }
+
+    /// Démarre `kiwix-serve` sur les ZIM sélectionnés ; s'il tourne déjà sur
+    /// d'autres fichiers, il est relancé sur ceux-ci. C'est un ordre de
+    /// l'utilisateur : le compte des relances automatiques repart de zéro.
     pub async fn start(&mut self) -> Result<()> {
+        self.state.restarts.store(0, Ordering::Relaxed);
         if self.process.is_some() {
-            return Ok(());
+            if !self.needs_restart() {
+                return Ok(());
+            }
+            self.stop().await?;
         }
+        self.spawn().await
+    }
+
+    async fn spawn(&mut self) -> Result<()> {
         if !self.binary.exists() {
-            anyhow::bail!("lancement {} : introuvable", self.binary.display());
+            let what = self.binary.display().to_string();
+            return Err(anyhow::anyhow!(i18n::not_found(&what)).context(Step::Launch));
         }
         let process = match self.start_unit().await {
             Some(pid) => Process::Unit { pid },
@@ -154,10 +210,12 @@ impl KiwixServer {
                     .process_group(0)
                     .kill_on_drop(true)
                     .spawn()
-                    .with_context(|| format!("lancement {}", self.binary.display()))?,
+                    .context(Step::Launch)?,
             ),
         };
         self.state.port.store(self.port, Ordering::Relaxed);
+        self.served = self.zims.clone();
+        self.since = Instant::now();
         self.set(Some(process));
         Ok(())
     }
@@ -180,11 +238,11 @@ impl KiwixServer {
 
     fn report_crash() {
         // Rendu visible (sinon le bouton repasse à « OFF » sans explication).
-        crate::state::push_msg(crate::state::UiMsg::Log(crate::i18n::server_crashed().into()));
+        crate::state::log_server(i18n::server_crashed());
     }
 
     /// Suit la vie du serveur (appelé périodiquement). Une unité est relancée
-    /// par systemd ; un enfant l'est ici, cinq fois au plus.
+    /// par systemd ; un enfant l'est ici, cinq fois de suite au plus.
     pub async fn supervise(&mut self) -> Result<()> {
         match self.process.as_mut() {
             Some(Process::Unit { pid }) if !alive(*pid) => match unit_pid(&unit_name(self.port)).await {
@@ -196,10 +254,11 @@ impl KiwixServer {
             },
             Some(Process::Child(child)) => match child.try_wait() {
                 Ok(Some(status)) => {
+                    let lived = self.since.elapsed();
                     self.set(None);
                     if !status.success() {
-                        if self.state.restarts.fetch_add(1, Ordering::Relaxed) < 5 {
-                            self.start().await?;
+                        if may_restart(&self.state.restarts, lived) {
+                            self.spawn().await?;
                         } else {
                             Self::report_crash();
                         }
@@ -231,5 +290,28 @@ mod tests {
         let line = b"/usr/bin/kiwix-serve\0--port=8080\0--threads=2\0/data/a b.zim\0/data/c.zim\0";
         assert_eq!(zim_args(line), [PathBuf::from("/data/a b.zim"), PathBuf::from("/data/c.zim")]);
         assert_eq!(unit_name(8080), "zerokiwix-serve-8080.service");
+    }
+
+    #[test]
+    fn the_same_files_in_any_order_need_no_restart() {
+        let (a, b) = (PathBuf::from("/d/a.zim"), PathBuf::from("/d/b.zim"));
+        assert!(same_files(&[a.clone(), b.clone()], &[b.clone(), a.clone()]));
+        assert!(!same_files(std::slice::from_ref(&a), &[a.clone(), b.clone()]));
+        assert!(!same_files(&[a], &[b]));
+        assert!(same_files(&[], &[]));
+    }
+
+    #[test]
+    fn five_quick_crashes_give_up_and_a_long_life_gives_the_credit_back() {
+        let n = AtomicU16::new(0);
+        let quick = Duration::from_secs(1);
+        let relaunches: Vec<bool> = (0..7).map(|_| may_restart(&n, quick)).collect();
+        assert_eq!(relaunches, [true, true, true, true, true, false, false]);
+        // Il a tenu une minute avant de mourir : on repart de zéro.
+        assert!(may_restart(&n, STABLE));
+        assert_eq!(n.load(Ordering::Relaxed), 1);
+        // Un ordre de l'utilisateur (`start`) rend aussi tout le crédit.
+        n.store(0, Ordering::Relaxed);
+        assert!(may_restart(&n, quick));
     }
 }

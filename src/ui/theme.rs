@@ -19,12 +19,12 @@
 //! eux, ne sont accessibles que par `ObjMut`, donc via le handle **une fois
 //! l'emprunt relâché** — d'où les paires `create_*` / `style_*`.
 
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
+use lvgl_rust::color;
 use lvgl_rust::enums::{Align, BorderSide, FlexAlign, FlexFlow, Part, State, TextAlign};
 use lvgl_rust::functions::pct;
-use lvgl_rust::color;
 use lvgl_rust::widgets::{Button, Label, TextArea};
-use lvgl_rust::{Handle, Obj, Widget, WidgetExt, sys};
+use lvgl_rust::{sys, Handle, Obj, Widget, WidgetExt};
 
 // ---------------------------------------------------------------------------
 // Palette « Famicom » de la famille (valeurs de `zerotier`, MIT) ; le rose du
@@ -131,7 +131,7 @@ pub fn apply(screen: &mut lvgl_rust::ObjMut<'_, Obj>, font: Option<&'static lvgl
 /// Crée la barre de titre (vide) en haut d'écran.
 pub fn title_bar(screen: &mut lvgl_rust::ObjMut<'_, Obj>) -> Result<Handle<Obj>> {
     let o = gl(Obj::create(screen))?;
-    Ok(gl(o.handle())?)
+    gl(o.handle())
 }
 
 /// Style de la barre de titre : surface, filet accent en bas, ligne horizontale.
@@ -154,7 +154,7 @@ pub fn style_title_bar(o: &mut lvgl_rust::ObjMut<'_, Obj>) {
 /// Crée la zone de contenu (les pages en sont des enfants).
 pub fn content(screen: &mut lvgl_rust::ObjMut<'_, Obj>) -> Result<Handle<Obj>> {
     let o = gl(Obj::create(screen))?;
-    Ok(gl(o.handle())?)
+    gl(o.handle())
 }
 
 /// Style de la zone de contenu : rectangle utile entre barre et pastilles.
@@ -172,7 +172,7 @@ pub fn style_content(o: &mut lvgl_rust::ObjMut<'_, Obj>) {
 /// Crée le bandeau de pastilles en bas d'écran (vide).
 pub fn footer(screen: &mut lvgl_rust::ObjMut<'_, Obj>) -> Result<Handle<Obj>> {
     let o = gl(Obj::create(screen))?;
-    Ok(gl(o.handle())?)
+    gl(o.handle())
 }
 
 /// Style du bandeau : fond BAR, filet BORDER en haut.
@@ -353,8 +353,8 @@ pub fn panel(screen: &mut lvgl_rust::ObjMut<'_, Obj>) -> Result<Handle<Obj>> {
     let p = gl(Obj::create(screen))?;
     // Rend l'objet flottant : ni dans la mise en page, ni dans le
     // défilement du parent — il reste collé à l'écran, au-dessus du contenu.
-    floating(&p);
-    Ok(gl(p.handle())?)
+    floating(p);
+    gl(p.handle())
 }
 
 /// Style d'un panneau flottant.

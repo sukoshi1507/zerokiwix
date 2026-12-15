@@ -52,7 +52,7 @@ Sur le Cardputer Zero (Debian ARM64, Gh0st OS avec APPLaunch) :
 3. Installez-le avec ses dépendances :
 
 ```sh
-sudo apt install ./Zerokiwix_1.0.3_rev1_arm64.deb
+sudo apt install ./Zerokiwix_1.1.0_rev1_arm64.deb
 ```
 
 Zerokiwix apparaît alors dans le lanceur.
@@ -181,11 +181,21 @@ cargo build --release --target aarch64-unknown-linux-gnu     # pour la carte
 
 ## Développement et tests
 
-`cargo test` ne touche ni au matériel ni à Internet.
+`cargo test` ne touche ni au matériel ni à Internet. Ce que la CI vérifie
+(`.github/workflows/ci.yml`) et qu'il faut passer avant d'envoyer :
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test                      # et : cargo test --features demo
+```
 
 ### Mode démo, sans matériel
 
+Absent du paquet livré : il demande `--features demo`.
+
 ```sh
+cargo build --features demo
 ./target/debug/zerokiwix --demo system --lang ja --png /tmp/systeme.png
 ./target/debug/zerokiwix --demo help --at 24 --png /tmp/aide.png
 ```
@@ -236,6 +246,8 @@ La préparation (fiche, captures, vidéo, procédure) est dans
 ```
 zerokiwix/
 ├── Cargo.toml
+├── rustfmt.toml              # 120 colonnes
+├── .github/workflows/ci.yml  # fmt, clippy, tests, build aarch64
 ├── .cargo/config.toml        # configuration LVGL et éditeur de liens ARM
 ├── lv_conf/lv_conf.h         # options de LVGL
 ├── coordination.md           # journal et règles du projet
@@ -244,6 +256,7 @@ zerokiwix/
 ├── docs/                     # planche d'écrans, préparation du store
 ├── packaging/                # build-deb.sh, icône
 ├── tools/make_logo.py        # logo de la famille
+├── tools/check-gh0st.sh      # compare gh0st.rs à celui des applications sœurs
 └── src/
     ├── main.rs               # démarrage, boucle LVGL, mode --worker
     ├── app.rs                # tâche de fond : commandes, suivi, système
@@ -257,12 +270,18 @@ zerokiwix/
     ├── catalog/opds.rs       # catalogue Kiwix lu en flux
     ├── download/manager.rs   # transfert HTTP et reprise
     ├── download/jobs.rs      # processus détachés et liste
+    ├── download/space.rs     # place libre partagée entre les travailleurs
     ├── library/              # fichiers .zim locaux
     ├── server/               # kiwix-serve
     ├── system/               # mémoire, Wi-Fi, point d'accès, extinction
     ├── hal/                  # framebuffer et clavier
     └── ui/
-        ├── mod.rs            # écrans, navigation, surcouches
+        ├── mod.rs            # types, état et constantes de l'interface
+        ├── build.rs          # construction des widgets
+        ├── widgets.rs        # lignes de liste, étiquettes
+        ├── handlers.rs       # événements, surcouches
+        ├── nav.rs            # pile d'écrans, titre, groupe de focus
+        ├── render.rs         # messages du backend et rendu de l'écran courant
         ├── theme.rs          # palette et styles
         ├── font.rs           # Noto Sans CJK
         ├── stage.rs          # canevas plein écran et bande-son
@@ -276,7 +295,7 @@ zerokiwix/
 |---|---|
 | Le serveur est « ON » mais la page ne répond pas | même réseau ? adresse et port affichés sur l'écran Serveur ; une ancienne version restée ouverte peut occuper le port 8080 |
 | « Cette édition n'est plus au catalogue » | un vieux fichier incomplet a été remplacé par une édition plus récente : `D` deux fois, puis retéléchargez |
-| Téléchargement refusé | place insuffisante sur la carte SD (64 Mo de marge exigés), ou 4 déjà actifs |
+| Téléchargement refusé | place insuffisante sur la carte SD (64 Mo de marge exigés, et la place que les autres téléchargements en cours attendent encore), ou 4 déjà actifs |
 | Pas de son | touche `M` ; vérifiez `pw-cat` ou `aplay` et le volume du système |
 | Le mot de passe ne sert à rien | Gh0st OS 0.6.0 lance l'application dans une sandbox qui interdit `sudo` : Réglages > Apps > ZeroKiwix, désactivez Isolation, puis relancez |
 
@@ -285,7 +304,6 @@ zerokiwix/
 - La connexion Wi-Fi depuis l'écran Système ne demande pas de clé : seuls les
   réseaux ouverts ou déjà enregistrés fonctionnent.
 - La saisie en japonais ou en chinois n'est pas prise en charge.
-- Quelques détails techniques d'erreur restent en français.
 - Les téléchargements ne reprennent pas seuls après un redémarrage.
 - Testé sur un seul appareil.
 

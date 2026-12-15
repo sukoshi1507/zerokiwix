@@ -15,8 +15,8 @@
 use crate::i18n;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Résultat d'une commande exécutée sous `sudo`.
@@ -34,45 +34,11 @@ pub enum Outcome {
 /// (`NoNewPrivs: 1`), comme dans la sandbox bwrap de Gh0st OS : `sudo`
 /// ne peut pas y donner root.
 pub fn no_new_privs() -> bool {
-    std::fs::read_to_string("/proc/self/status")
-        .map(|t| parse_no_new_privs(&t))
-        .unwrap_or(false)
+    std::fs::read_to_string("/proc/self/status").map(|t| parse_no_new_privs(&t)).unwrap_or(false)
 }
 
 fn parse_no_new_privs(status: &str) -> bool {
-    status
-        .lines()
-        .find_map(|l| l.strip_prefix("NoNewPrivs:"))
-        .is_some_and(|v| v.trim() == "1")
-}
-
-/// La commande d'élévation utilisée pour obtenir root : `sudo`, ou le
-/// chemin donné avec `--sudo` quand c'est un sudo.
-pub fn sudo_command(requested: Option<&str>) -> String {
-    match requested {
-        Some(c) if std::path::Path::new(c).file_name().is_some_and(|n| n == "sudo") => c.to_owned(),
-        _ => "sudo".to_owned(),
-    }
-}
-
-/// Commande d'élévation (option `--sudo`).
-static ELEVATION: Mutex<String> = Mutex::new(String::new());
-
-/// Enregistre la commande d'élévation du lanceur ; toute autre valeur
-/// que « un chemin dont le nom est `sudo` » est ignorée.
-pub fn set_elevation(cmd: &str) {
-    let ok = sudo_command(Some(cmd));
-    if let Ok(mut e) = ELEVATION.lock() {
-        *e = ok;
-    }
-}
-
-/// Commande d'élévation à utiliser (`sudo` par défaut).
-pub fn elevation() -> String {
-    match ELEVATION.lock() {
-        Ok(e) if !e.is_empty() => e.clone(),
-        _ => "sudo".to_owned(),
-    }
+    status.lines().find_map(|l| l.strip_prefix("NoNewPrivs:")).is_some_and(|v| v.trim() == "1")
 }
 
 /// Mot de passe saisi par l'utilisateur : **mémoire seulement** (§10.5),
@@ -89,10 +55,7 @@ pub fn store_password(pw: &str) {
 
 /// Reprend le mot de passe (la statique est vidée au passage).
 pub fn take_password() -> Vec<u8> {
-    PASSWORD
-        .lock()
-        .map(|mut p| std::mem::take(&mut *p))
-        .unwrap_or_default()
+    PASSWORD.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default()
 }
 
 /// Vide un tampon de mot de passe : les zéros restent dans l'allocation
@@ -156,13 +119,7 @@ impl RootJob {
 /// Lance `sudo -S -k -p "" <args…>` sur un thread propre. `password` est
 /// vidé avant le retour ; le résultat se lit par [`RootJob::poll`].
 pub fn spawn(password: &mut Vec<u8>, args: &[&str], timeout: Duration) -> RootJob {
-    spawn_command(
-        Command::new(elevation()),
-        &["-S", "-k", "-p", ""],
-        password,
-        args,
-        timeout,
-    )
+    spawn_command(Command::new("sudo"), &["-S", "-k", "-p", ""], password, args, timeout)
 }
 
 /// Exécute `cmd prefix… args…` avec le mot de passe sur `stdin`.
@@ -174,12 +131,7 @@ pub fn spawn_command(
     timeout: Duration,
 ) -> RootJob {
     let (tx, rx) = mpsc::channel();
-    cmd.args(prefix)
-        .args(args)
-        .env("LC_ALL", "C")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(prefix).args(args).env("LC_ALL", "C").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut input = std::mem::take(password);
     input.push(b'\n');
@@ -231,11 +183,7 @@ pub fn spawn_command(
                     Err(e) => return Outcome::Failed(e.to_string()),
                 }
             };
-            interpret(
-                status.success(),
-                &t_out.join().unwrap_or_default(),
-                &t_err.join().unwrap_or_default(),
-            )
+            interpret(status.success(), &t_out.join().unwrap_or_default(), &t_err.join().unwrap_or_default())
         })();
         let _ = tx.send(outcome);
     });
@@ -258,16 +206,10 @@ mod tests {
             interpret(false, "", "sukoshi is not in the sudoers file."),
             Outcome::Failed(i18n::sudo_forbidden().into())
         );
-        assert_eq!(
-            interpret(false, "", ""),
-            Outcome::Failed("la commande a échoué".into())
-        );
+        assert_eq!(interpret(false, "", ""), Outcome::Failed("la commande a échoué".into()));
         let boxed = "sudo: The \"no new privileges\" flag is set, which prevents sudo from running as root.\nsudo: If sudo is running in a container, you may need to adjust the container configuration to disable the flag.\n";
         assert_eq!(interpret(false, "", boxed), Outcome::Sandboxed);
-        assert_eq!(
-            interpret(false, "", "nmcli: erreur fatale\n"),
-            Outcome::Failed("nmcli: erreur fatale".into())
-        );
+        assert_eq!(interpret(false, "", "nmcli: erreur fatale\n"), Outcome::Failed("nmcli: erreur fatale".into()));
         // Une sortie stdout sert de repli quand stderr est vide.
         assert_eq!(
             interpret(false, "Error: SSID introuvable\n", ""),
@@ -283,10 +225,7 @@ mod tests {
         while !job.poll() {
             std::thread::sleep(Duration::from_millis(10));
         }
-        (
-            job.result.unwrap_or_else(|| Outcome::Failed("pas de résultat".into())),
-            pw,
-        )
+        (job.result.unwrap_or_else(|| Outcome::Failed("pas de résultat".into())), pw)
     }
 
     #[test]
@@ -319,16 +258,6 @@ mod tests {
         assert!(parse_no_new_privs("Name:\tx\nNoNewPrivs:\t1\nSeccomp:\t0\n"));
         assert!(!parse_no_new_privs("Name:\tx\nNoNewPrivs:\t0\n"));
         assert!(!parse_no_new_privs("Name:\tx\n"));
-    }
-
-    #[test]
-    fn only_a_sudo_is_accepted_as_the_elevation_command() {
-        let _lock = crate::i18n::tests::lang_lock();
-        assert_eq!(sudo_command(None), "sudo");
-        assert_eq!(sudo_command(Some("sudo")), "sudo");
-        assert_eq!(sudo_command(Some("/usr/bin/sudo")), "/usr/bin/sudo");
-        assert_eq!(sudo_command(Some("rm")), "sudo", "tout le reste est ignoré");
-        assert_eq!(sudo_command(Some("/tmp/evil")), "sudo");
     }
 
     #[test]

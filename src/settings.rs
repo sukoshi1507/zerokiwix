@@ -14,19 +14,14 @@ pub fn path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ZK_CONFIG").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(|h| PathBuf::from(h).join(".local/share/zerokiwix/settings"))
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".local/share/zerokiwix/settings"))
 }
 
 /// Langue mémorisée (index de [`Lang`]) ; français si le fichier manque ou
 /// ne se comprend pas.
 pub fn load_lang(path: &Path) -> u8 {
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    text.lines()
-        .find_map(|l| l.trim().strip_prefix("lang="))
-        .and_then(Lang::parse)
-        .unwrap_or(Lang::Fr) as u8
+    text.lines().find_map(|l| l.trim().strip_prefix("lang=")).and_then(Lang::parse).unwrap_or(Lang::Fr) as u8
 }
 
 /// Écrit la langue (fichier temporaire puis renommage : jamais à moitié écrit).

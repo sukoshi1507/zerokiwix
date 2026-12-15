@@ -12,4 +12,4 @@ pub mod display;
 pub mod keyboard;
 
 pub use display::create_display;
-pub use keyboard::{KeyState, spawn_keyboard};
+pub use keyboard::{spawn_keyboard, KeyState};

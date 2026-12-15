@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 CARGO=${CARGO:-cargo}
-"$CARGO" build --quiet
+"$CARGO" build --quiet --features demo
 Z=target/debug/zerokiwix
 mkdir -p screenshots docs
 shot() { # <scène> <langue> <instant>

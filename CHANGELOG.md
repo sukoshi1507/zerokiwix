@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.1.0 (2026-12-15)
+
+Revue de code complète (`REVIEW.md`) : tout ce qu'elle relevait est traité.
+
+- Au repos, l'application ne repeint plus ni ne recopie rien : le backend ne
+  réveille l'interface que lorsqu'une valeur change, l'adresse IP n'est plus
+  relue chaque seconde, la liste des téléchargements chaque seconde et demie
+  que s'il y en a un en cours, et seul l'écran affiché est repeint.
+- Effacer ou mettre en pause un téléchargement vérifie le travailleur avant de
+  le tuer (SIGTERM puis SIGKILL) et n'efface plus rien sous un travailleur
+  vivant : une ligne supprimée ne revient plus en erreur.
+- La place libre est partagée : quatre téléchargements ne peuvent plus, ensemble,
+  dépasser la carte ; la taille inconnue exige au moins la marge, et la place est
+  recontrôlée pendant l'écriture.
+- Cocher ou décocher un ZIM pendant que le serveur tourne relance le serveur sur
+  la nouvelle sélection (la colonne ✓ dit enfin vrai) ; tout décocher l'arrête.
+- Le serveur relancé sans systemd retrouve son crédit de relances après une
+  minute de bon fonctionnement ou un ordre de l'utilisateur.
+- Chaque écran a son journal (téléchargements, serveur, système) : une erreur
+  Wi-Fi n'apparaît plus sur les téléchargements, et un message s'efface au bout
+  de 20 s.
+- Plus aucun détail d'erreur en français dans une phrase traduite ; tailles avec
+  la virgule en français (« 1,5 Go »).
+- Le catalogue décode `&amp;` et les caractères numériques, et ne mélange plus
+  le texte d'un champ à celui du suivant.
+- `parse_local_ip` ne s'arrête plus sur une ligne étrangère.
+- Le mode démo (`--demo`, captures) n'est plus dans le paquet : `--features demo`.
+- Interne : `ui/mod.rs` découpé en cinq fichiers, CI, `rustfmt.toml`, clippy
+  sans avertissement, dépendance épinglée par commit, 60 → 87 tests.
+
 ## 1.0.3 (2026-12-03)
 
 - Gh0st OS : l'écran peut s'éteindre sur la page des téléchargements (ils

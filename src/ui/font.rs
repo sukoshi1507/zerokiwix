@@ -16,8 +16,8 @@
 //!   lire (et indexer une collection `ttcf`), d'où le choix de TinyTTF ;
 //! * le fichier n'est **jamais** lu en entier : `LV_TINY_TTF_FILE_SUPPORT 1`
 //!   + driver POSIX (`A:/…`) font des lectures ponctuelles, avec un cache
-//!   de 4 Ko (`LV_FS_POSIX_CACHE_SIZE`). Le RSS reste donc dans le budget
-//!   de 30 Mo — voir le journal de `coordination.md`.
+//!     de 4 Ko (`LV_FS_POSIX_CACHE_SIZE`). Le RSS reste donc dans le budget
+//!     de 30 Mo — voir le journal de `coordination.md`.
 //!
 //! Toutes les fonctions du module doivent être appelées **sous le token
 //! LVGL** (création d'une police = appel LVGL).
@@ -27,9 +27,9 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::sync::OnceLock;
 
-use lvgl_rust::{Font, sys};
+use lvgl_rust::{sys, Font};
 
-use crate::i18n::{Lang, lang};
+use crate::i18n::{lang, Lang};
 
 /// Hauteur de police du **corps** (titres, texte courant) — la famille
 /// compose ses titres en 12 px (`widgets.rs::bar`).
@@ -126,7 +126,9 @@ impl Slot {
 /// doit alors faire recalculer les styles.
 pub fn select_language() -> bool {
     let mut changed = false;
-    for (slot, size, tag) in [(&FONT, SIZE, "corps"), (&ROW, SIZE_ROW, "ligne"), (&SMALL, SIZE_SMALL, "petite"), (&BIG, SIZE_BIG, "titre")] {
+    for (slot, size, tag) in
+        [(&FONT, SIZE, "corps"), (&ROW, SIZE_ROW, "ligne"), (&SMALL, SIZE_SMALL, "petite"), (&BIG, SIZE_BIG, "titre")]
+    {
         let Some(&live) = slot.live.get() else { continue };
         let source = slot.wanted(size, tag);
         if live == 0 || source == 0 {
@@ -171,9 +173,7 @@ fn load(size: i32, tag: &str) -> usize {
         // Diagnostic : le fichier est-il accessible depuis Rust ? (avant
         // tout appel LVGL, on sait ainsi si un échec vient du disque.)
         let brut = path.strip_prefix("A:").unwrap_or(path);
-        let fichier = std::fs::metadata(brut)
-            .map(|m| m.len())
-            .map_err(|e| e.to_string());
+        let fichier = std::fs::metadata(brut).map(|m| m.len()).map_err(|e| e.to_string());
         // SAFETY : chemin C valide, LVGL initialisé.
         let font = unsafe { sys::lv_tiny_ttf_create_file(c.as_ptr(), size) };
         crate::zlog!("[zk] police {tag}({size}) {path} : fichier={fichier:?} → {font:p}");

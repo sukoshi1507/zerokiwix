@@ -26,12 +26,7 @@ pub fn mem_free_kb() -> Result<u64> {
     let s = std::fs::read_to_string("/proc/meminfo")?;
     for line in s.lines() {
         if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            let kb: u64 = rest
-                .split_whitespace()
-                .next()
-                .context("meminfo")?
-                .parse()
-                .unwrap_or(0);
+            let kb: u64 = rest.split_whitespace().next().context("meminfo")?.parse().unwrap_or(0);
             return Ok(kb);
         }
     }
@@ -39,10 +34,13 @@ pub fn mem_free_kb() -> Result<u64> {
 }
 
 /// Adresse IP locale de l'interface donnée (ou de la première non-loopback).
-pub fn local_ip(iface: Option<&str>) -> Option<String> {
-    let out = Command::new("ip")
+/// Asynchrone : le runtime n'a qu'un fil, `ip` ne doit pas l'arrêter.
+pub async fn local_ip(iface: Option<&str>) -> Option<String> {
+    let out = tokio::process::Command::new("ip")
         .args(["-4", "-o", "addr", "show"])
+        .stdin(std::process::Stdio::null())
         .output()
+        .await
         .ok()?;
     parse_local_ip(&String::from_utf8_lossy(&out.stdout), iface)
 }
@@ -54,19 +52,15 @@ pub fn local_ip(iface: Option<&str>) -> Option<String> {
 /// d'interface est au champ **1** (0 = `2:`), l'adresse suit `inet`.
 fn parse_local_ip(text: &str, iface: Option<&str>) -> Option<String> {
     for line in text.lines() {
-        let mut it = line.split_whitespace();
-        let name = it.nth(1)?;
-        if name == "lo" {
+        // Une ligne d'en-tête, vide ou d'avertissement passe son tour : une
+        // interface valide peut suivre.
+        let Some(name) = line.split_whitespace().nth(1) else { continue };
+        if name == "lo" || iface.is_some_and(|want| name != want) {
             continue;
         }
-        if let Some(want) = iface {
-            if name != want {
-                continue;
-            }
-        }
-        if let Some(rest) = line.split("inet ").nth(1) {
-            let ip = rest.split('/').next()?.to_string();
-            return Some(ip);
+        let Some(ip) = line.split("inet ").nth(1).and_then(|rest| rest.split('/').next()) else { continue };
+        if !ip.is_empty() {
+            return Some(ip.to_string());
         }
     }
     None
@@ -87,7 +81,7 @@ pub fn wifi_scan() -> Result<Vec<(String, u8)>> {
             nets.push((ssid, signal));
         }
     }
-    nets.sort_by(|a, b| b.1.cmp(&a.1));
+    nets.sort_by_key(|n| std::cmp::Reverse(n.1));
     Ok(nets)
 }
 
@@ -103,10 +97,7 @@ pub fn wifi_connect(ssid: &str, psk: &str) -> Result<()> {
 /// argv complet de connexion à un réseau — utilisé aussi sous `sudo`
 /// quand polkit refuse (§10.5, [`crate::state::RootPending`]).
 pub fn wifi_connect_args(ssid: &str, psk: &str) -> Vec<String> {
-    let mut v: Vec<String> = ["nmcli", "dev", "wifi", "connect", ssid]
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
+    let mut v: Vec<String> = ["nmcli", "dev", "wifi", "connect", ssid].iter().map(|s| (*s).to_string()).collect();
     if !psk.is_empty() {
         v.push("password".into());
         v.push(psk.into());
@@ -127,9 +118,25 @@ pub const WIFI_IFACE: &str = "wlan0";
 /// manque : `con add` échoue sinon).
 pub fn hotspot_add_args() -> Vec<String> {
     [
-        "nmcli", "--wait", "15", "con", "add", "type", "wifi", "ifname", WIFI_IFACE, "con-name",
-        HOTSPOT_CON, "autoconnect", "no", "ssid", HOTSPOT_SSID, "wifi.mode", "ap",
-        "ipv4.method", "shared",
+        "nmcli",
+        "--wait",
+        "15",
+        "con",
+        "add",
+        "type",
+        "wifi",
+        "ifname",
+        WIFI_IFACE,
+        "con-name",
+        HOTSPOT_CON,
+        "autoconnect",
+        "no",
+        "ssid",
+        HOTSPOT_SSID,
+        "wifi.mode",
+        "ap",
+        "ipv4.method",
+        "shared",
     ]
     .iter()
     .map(|s| (*s).to_string())
@@ -138,27 +145,18 @@ pub fn hotspot_add_args() -> Vec<String> {
 
 /// argv d'activation du point d'accès.
 pub fn hotspot_up_args() -> Vec<String> {
-    ["nmcli", "--wait", "15", "con", "up", HOTSPOT_CON]
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect()
+    ["nmcli", "--wait", "15", "con", "up", HOTSPOT_CON].iter().map(|s| (*s).to_string()).collect()
 }
 
 /// argv de désactivation du point d'accès.
 pub fn hotspot_down_args() -> Vec<String> {
-    ["nmcli", "--wait", "15", "con", "down", HOTSPOT_CON]
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect()
+    ["nmcli", "--wait", "15", "con", "down", HOTSPOT_CON].iter().map(|s| (*s).to_string()).collect()
 }
 
 /// Le profil du point d'accès existe-t-il ? (lecture seule : autorisée à
 /// tout utilisateur, même sans polkit.)
 pub fn hotspot_exists() -> Result<bool> {
-    let out = Command::new("nmcli")
-        .args(["-t", "-f", "NAME", "con", "show"])
-        .output()
-        .context("nmcli con show")?;
+    let out = Command::new("nmcli").args(["-t", "-f", "NAME", "con", "show"]).output().context("nmcli con show")?;
     let text = String::from_utf8_lossy(&out.stdout);
     Ok(text.lines().any(|l| l == HOTSPOT_CON))
 }
@@ -191,22 +189,6 @@ pub fn hotspot_up_seq() -> Vec<Vec<String>> {
     seq
 }
 
-/// Active le point d'accès (chemin direct, sans sudo).
-pub fn hotspot_up() -> Result<()> {
-    if !hotspot_exists()? {
-        run_argv(&hotspot_add_args())?;
-    }
-    run_argv(&hotspot_up_args())
-}
-
-/// Désactive le point d'accès (sans erreur s'il est déjà arrêté).
-pub fn hotspot_down() -> Result<()> {
-    if hotspot_active()? {
-        run_argv(&hotspot_down_args())?;
-    }
-    Ok(())
-}
-
 /// Exécute une séquence d'argv dans l'ordre, en s'arrêtant à la première
 /// erreur (chemin direct, quand le processus a déjà root).
 pub fn run_seq(seq: &[Vec<String>]) -> Result<()> {
@@ -221,24 +203,13 @@ pub fn run_seq(seq: &[Vec<String>]) -> Result<()> {
 /// classifiera.
 fn run_argv(argv: &[String]) -> Result<()> {
     let Some((prog, rest)) = argv.split_first() else {
-        anyhow::bail!("commande vide");
+        anyhow::bail!(crate::i18n::empty_command());
     };
-    let out = Command::new(prog)
-        .args(rest)
-        .output()
-        .with_context(|| prog.clone())?;
+    let out = Command::new(prog).args(rest).output().with_context(|| prog.clone())?;
     if !out.status.success() {
-        let msg = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let msg = msg.trim();
-        anyhow::bail!(if msg.is_empty() {
-            "commande échouée".to_string()
-        } else {
-            msg.to_string()
-        });
+        anyhow::bail!(if msg.is_empty() { crate::i18n::cmd_failed().to_string() } else { msg.to_string() });
     }
     Ok(())
 }
@@ -256,16 +227,14 @@ pub fn is_auth_error(msg: &str) -> bool {
 
 /// Le processus tourne-t-il en root ? (uid de `/proc/self`)
 pub fn is_root() -> bool {
-    std::fs::metadata("/proc/self")
-        .map(|m| m.uid() == 0)
-        .unwrap_or(false)
+    std::fs::metadata("/proc/self").map(|m| m.uid() == 0).unwrap_or(false)
 }
 
 /// Éteint proprement la carte.
 pub fn poweroff() -> Result<()> {
     let status = Command::new("poweroff").status().context("poweroff")?;
     if !status.success() {
-        anyhow::bail!("poweroff a échoué");
+        anyhow::bail!(crate::i18n::cmd_failed());
     }
     Ok(())
 }
@@ -299,11 +268,20 @@ mod tests {
         assert_eq!(parse_local_ip("", None), None);
     }
 
+    /// Une ligne courte ou étrangère ne fait pas abandonner les suivantes.
+    #[test]
+    fn a_stray_line_does_not_hide_a_valid_interface() {
+        let text = format!("\nwarning\n2:\n{SAMPLE}");
+        assert_eq!(parse_local_ip(&text, None).as_deref(), Some("192.168.1.42"));
+        assert_eq!(
+            parse_local_ip("2: wlan0 inet \n3: eth0 inet 10.0.0.7/24 scope global\n", None).as_deref(),
+            Some("10.0.0.7")
+        );
+    }
+
     #[test]
     fn auth_errors_are_recognised() {
-        assert!(is_auth_error(
-            "Error: Connection activation failed: Not authorized to control networking."
-        ));
+        assert!(is_auth_error("Error: Connection activation failed: Not authorized to control networking."));
         assert!(is_auth_error("nmcli: Permission denied"));
         assert!(is_auth_error("not allowed to use this command"));
         assert!(!is_auth_error("Error: SSID not found"));
@@ -332,8 +310,7 @@ mod tests {
             assert_eq!(argv[0], "nmcli", "programme direct, jamais sh -c");
             for a in &argv {
                 assert!(
-                    !a.contains(';') && !a.contains('|') && !a.contains('$')
-                        && !a.contains('`') && !a.contains('\n'),
+                    !a.contains(';') && !a.contains('|') && !a.contains('$') && !a.contains('`') && !a.contains('\n'),
                     "métacaractère dans {a:?}"
                 );
             }
@@ -344,21 +321,10 @@ mod tests {
         assert!(add.contains(&"shared".to_string()), "DHCP fait par NM");
         // Le mot de passe Wi-Fi ne passe que par l'argv de connexion.
         assert!(!hotspot_up_args().iter().any(|a| a == "password"));
-        assert_eq!(
-            wifi_connect_args("Maison", ""),
-            ["nmcli", "dev", "wifi", "connect", "Maison"]
-        );
+        assert_eq!(wifi_connect_args("Maison", ""), ["nmcli", "dev", "wifi", "connect", "Maison"]);
         assert_eq!(
             wifi_connect_args("Maison", "s3cret"),
-            [
-                "nmcli",
-                "dev",
-                "wifi",
-                "connect",
-                "Maison",
-                "password",
-                "s3cret"
-            ]
+            ["nmcli", "dev", "wifi", "connect", "Maison", "password", "s3cret"]
         );
     }
 
@@ -366,12 +332,8 @@ mod tests {
     /// du point d'accès compte, quoi qu'il y ait d'autre.
     #[test]
     fn active_hotspot_is_detected() {
-        assert!(parse_active(
-            "Wired connection 1:802-3-ethernet:eth0\nzerokiwix-hotspot:wifi:wlan0\n"
-        ));
-        assert!(!parse_active(
-            "Wired connection 1:802-3-ethernet:eth0\nMaison:wifi:wlan0\n"
-        ));
+        assert!(parse_active("Wired connection 1:802-3-ethernet:eth0\nzerokiwix-hotspot:wifi:wlan0\n"));
+        assert!(!parse_active("Wired connection 1:802-3-ethernet:eth0\nMaison:wifi:wlan0\n"));
         assert!(!parse_active(""));
         // Un profil dont le nom *commence* pareil n'est pas le nôtre.
         assert!(!parse_active("zerokiwix-hotspot-2:wifi:wlan0\n"));
@@ -384,10 +346,7 @@ mod tests {
         let ok = vec![vec!["true".to_string()]];
         assert!(run_seq(&ok).is_ok());
 
-        let broken = vec![
-            vec!["false".to_string()],
-            vec!["true".to_string()],
-        ];
+        let broken = vec![vec!["false".to_string()], vec!["true".to_string()]];
         assert!(run_seq(&broken).is_err());
 
         let empty: Vec<Vec<String>> = Vec::new();

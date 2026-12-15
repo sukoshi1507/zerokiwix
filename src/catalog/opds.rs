@@ -7,10 +7,11 @@ use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use quick_xml::events::Event;
 use quick_xml::Reader;
+use tokio::io::AsyncBufRead;
 use tokio_util::io::StreamReader;
 
 /// Un résultat du catalogue.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CatalogItem {
     pub id: String,
     pub title: String,
@@ -44,9 +45,7 @@ pub struct OpdsClient {
 
 impl OpdsClient {
     pub fn new(base: impl Into<String>) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("zerokiwix/", env!("CARGO_PKG_VERSION")))
-            .build()?;
+        let http = reqwest::Client::builder().user_agent(concat!("zerokiwix/", env!("CARGO_PKG_VERSION"))).build()?;
         Ok(Self { http, base: base.into() })
     }
 
@@ -72,7 +71,7 @@ impl OpdsClient {
             }
             url.push_str(k);
             url.push('=');
-            url.push_str(&v);
+            url.push_str(v);
         };
         push("count", &count.to_string());
         push("start", &start.to_string());
@@ -94,210 +93,100 @@ impl OpdsClient {
     }
 
     async fn fetch(&self, url: String, count: usize) -> Result<Vec<CatalogItem>> {
-        let resp = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .with_context(|| format!("GET {url}"))?
-            .error_for_status()?;
+        let resp = self.http.get(&url).send().await.with_context(|| format!("GET {url}"))?.error_for_status()?;
 
         // Stream → AsyncBufRead → Reader : aucun chargement complet.
-        let stream = resp.bytes_stream().map(|r| {
-            r.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
-        });
-        let reader = StreamReader::new(stream);
-        let mut xml = Reader::from_reader(reader);
-        xml.config_mut().trim_text(true);
-
-        let mut items = Vec::with_capacity(count.min(32));
-        let mut buf = Vec::new();
-        let mut cur: Option<CatalogItem> = None;
-        let mut text = String::new();
-
-        loop {
-            let ev = xml.read_event_into_async(&mut buf).await?;
-            match ev {
-                Event::Start(e) | Event::Empty(e) => {
-                    let name = e.name();
-                    match name.as_ref() {
-                        "entry" => {
-                            cur = Some(CatalogItem {
-                                id: String::new(),
-                                title: String::new(),
-                                language: String::new(),
-                                download_url: String::new(),
-                                size: None,
-                                url: String::new(),
-                            });
-                        }
-                        "link" => {
-                            if let Some(item) = cur.as_mut() {
-                                let rel = attr(&e, "rel").unwrap_or_default();
-                                let href = attr(&e, "href").unwrap_or_default();
-                                if rel.contains("open-access") {
-                                    // `.zim` ou `.zim.meta4` (metalink) →
-                                    // toujours le `.zim` réel (cf. `zim_url`).
-                                    if let Some(url) = zim_url(&href) {
-                                        item.url = url.clone();
-                                        item.download_url = url;
-                                        if let Some(len) = attr(&e, "length") {
-                                            item.size = len.parse().ok();
-                                        }
-                                    }
-                                } else if rel.contains("http://opds-spec.org/image")
-                                    && item.url.is_empty()
-                                {
-                                    item.url = href;
-                                }
-                            }
-                        }
-                        "dc:language" | "language" => {
-                            text.clear();
-                        }
-                        _ => {}
-                    }
-                }
-                Event::Text(t) => {
-                    text.push_str(&t);
-                }
-                Event::End(e) => match e.name().as_ref() {
-                    "entry" => {
-                        if let Some(mut item) = cur.take() {
-                            // Le premier lien href non-acquisition sert d'URL page.
-                            if item.url.is_empty() {
-                                item.url = item.download_url.clone();
-                            }
-                            if !item.download_url.is_empty() {
-                                items.push(item);
-                            }
-                        }
-                        text.clear();
-                    }
-                    "title" => {
-                        if let Some(item) = cur.as_mut() {
-                            if item.title.is_empty() {
-                                item.title = text.clone();
-                            }
-                        }
-                        text.clear();
-                    }
-                    "id" => {
-                        if let Some(item) = cur.as_mut() {
-                            if item.id.is_empty() {
-                                item.id = text.clone();
-                            }
-                        }
-                        text.clear();
-                    }
-                    "dc:language" | "language" => {
-                        if let Some(item) = cur.as_mut() {
-                            item.language = text.clone();
-                        }
-                        text.clear();
-                    }
-                    _ => {}
-                },
-                Event::Eof => break,
-                _ => {}
-            }
-            buf.clear();
-        }
-        Ok(items)
+        let stream = resp.bytes_stream().map(|r| r.map_err(std::io::Error::other));
+        parse_feed(StreamReader::new(stream), count).await
     }
 }
 
-fn attr(e: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
-    e.attributes()
-        .flatten()
-        .find(|a| a.key.as_ref() == key)
-        .map(|a| a.value.to_string())
-}
+/// Lit un flux Atom/OPDS, événement par événement, et rend au plus `count`
+/// entrées qui ont un lien `.zim`. Les noms d'éléments sont comparés sans leur
+/// préfixe (`dc:language`, `dcterms:language`… sont la même chose).
+async fn parse_feed<R: AsyncBufRead + Unpin>(reader: R, count: usize) -> Result<Vec<CatalogItem>> {
+    let mut xml = Reader::from_reader(reader);
+    // Le texte arrive en morceaux autour des entités : on rogne le résultat, pas les morceaux.
+    xml.config_mut().trim_text(false);
 
-/// Encodage minimal (UTF-8, suffisant pour les mots de recherche).
-fn urlencoding_minimal(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-/// Petit test hors-ligne du parseur (flux Atom de test).
-pub fn parse_atom_test(xml_bytes: &[u8]) -> Result<Vec<CatalogItem>> {
-    let mut xml = Reader::from_reader(xml_bytes);
-    xml.config_mut().trim_text(true);
-    let mut items = Vec::new();
+    let mut items = Vec::with_capacity(count.min(32));
     let mut buf = Vec::new();
     let mut cur: Option<CatalogItem> = None;
     let mut text = String::new();
+
     loop {
-        let ev = xml.read_event_into(&mut buf)?;
-        match ev {
-            Event::Start(e) | Event::Empty(e) => match e.name().as_ref() {
-                "entry" => {
-                    cur = Some(CatalogItem {
-                        id: String::new(),
-                        title: String::new(),
-                        language: String::new(),
-                        download_url: String::new(),
-                        size: None,
-                        url: String::new(),
-                    });
-                }
-                "link" => {
-                    if let Some(item) = cur.as_mut() {
-                        let rel = attr(&e, "rel").unwrap_or_default();
-                        let href = attr(&e, "href").unwrap_or_default();
-                        if rel.contains("open-access") {
-                            // Copie du traitement de `search()` : garder les
-                            // deux boucles synchronisées (metalink `.meta4`).
-                            if let Some(url) = zim_url(&href) {
-                                item.url = url.clone();
-                                item.download_url = url;
-                                if let Some(len) = attr(&e, "length") {
-                                    item.size = len.parse().ok();
+        match xml.read_event_into_async(&mut buf).await? {
+            Event::Start(e) | Event::Empty(e) => {
+                // Le texte qui précède n'appartient pas à l'élément qui s'ouvre.
+                text.clear();
+                match e.local_name().as_ref() {
+                    "entry" => cur = Some(CatalogItem::default()),
+                    "link" => {
+                        if let Some(item) = cur.as_mut() {
+                            let rel = attr(&e, "rel").unwrap_or_default();
+                            let href = attr(&e, "href").unwrap_or_default();
+                            if rel.contains("open-access") {
+                                // `.zim` ou `.zim.meta4` (metalink) → toujours le `.zim` réel (cf. `zim_url`).
+                                if let Some(url) = zim_url(&href) {
+                                    item.url = url.clone();
+                                    item.download_url = url;
+                                    if let Some(len) = attr(&e, "length") {
+                                        item.size = len.parse().ok();
+                                    }
                                 }
+                            } else if rel.contains("http://opds-spec.org/image") && item.url.is_empty() {
+                                item.url = href;
                             }
                         }
                     }
+                    _ => {}
                 }
-                "dc:language" | "language" => {
-                    text.clear();
-                }
-                _ => {}
-            },
+            }
             Event::Text(t) => text.push_str(&t),
-            Event::End(e) => match e.name().as_ref() {
+            // `&amp;`, `&#233;`… arrivent comme des événements à part.
+            Event::GeneralRef(r) => match r.resolve_char_ref()? {
+                Some(c) => text.push(c),
+                None => match &*r {
+                    "amp" => text.push('&'),
+                    "lt" => text.push('<'),
+                    "gt" => text.push('>'),
+                    "quot" => text.push('"'),
+                    "apos" => text.push('\''),
+                    _ => {}
+                },
+            },
+            Event::CData(c) => text.push_str(&c),
+            Event::End(e) => match e.local_name().as_ref() {
                 "entry" => {
-                    if let Some(item) = cur.take() {
+                    if let Some(mut item) = cur.take() {
+                        // Le premier lien href non-acquisition sert d'URL page.
+                        if item.url.is_empty() {
+                            item.url = item.download_url.clone();
+                        }
                         if !item.download_url.is_empty() {
                             items.push(item);
+                            if items.len() >= count {
+                                break;
+                            }
                         }
                     }
                     text.clear();
                 }
                 "title" => {
-                    if let Some(item) = cur.as_mut() {
-                        item.title = text.clone();
+                    if let Some(item) = cur.as_mut().filter(|i| i.title.is_empty()) {
+                        item.title = text.trim().to_string();
                     }
                     text.clear();
                 }
                 "id" => {
-                    if let Some(item) = cur.as_mut() {
-                        item.id = text.clone();
+                    if let Some(item) = cur.as_mut().filter(|i| i.id.is_empty()) {
+                        item.id = text.trim().to_string();
                     }
                     text.clear();
                 }
-                "dc:language" | "language" => {
+                "language" => {
                     if let Some(item) = cur.as_mut() {
-                        item.language = text.clone();
+                        item.language = text.trim().to_string();
                     }
                     text.clear();
                 }
@@ -309,6 +198,23 @@ pub fn parse_atom_test(xml_bytes: &[u8]) -> Result<Vec<CatalogItem>> {
         buf.clear();
     }
     Ok(items)
+}
+
+fn attr(e: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
+    e.attributes().flatten().find(|a| a.key.as_ref() == key).map(|a| a.value.to_string())
+}
+
+/// Encodage minimal (UTF-8, suffisant pour les mots de recherche).
+fn urlencoding_minimal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -347,9 +253,13 @@ mod tests {
   </entry>
 </feed>"#;
 
-    #[test]
-    fn parses_opds_entries_streaming() {
-        let items = parse_atom_test(SAMPLE.as_bytes()).unwrap();
+    async fn parse(xml: &str) -> Result<Vec<CatalogItem>> {
+        parse_feed(xml.as_bytes(), 10).await
+    }
+
+    #[tokio::test]
+    async fn parses_opds_entries_streaming() {
+        let items = parse(SAMPLE).await.unwrap();
         // L'entrée sans lien open-access est ignorée.
         assert_eq!(items.len(), 3);
         assert_eq!(items[0].title, "Wikipedia FR");
@@ -361,11 +271,83 @@ mod tests {
         // `.zim`, jamais le descripteur de 6 Ko ; `length` reste la taille
         // du ZIM.
         assert_eq!(items[2].title, "Pokepedia FR");
-        assert_eq!(
-            items[2].download_url,
-            "https://lb.download.kiwix.org/zim/other/pokepedia_fr.zim"
-        );
+        assert_eq!(items[2].download_url, "https://lb.download.kiwix.org/zim/other/pokepedia_fr.zim");
         assert_eq!(items[2].size, Some(278087680));
         assert_eq!(items[1].size, None);
+    }
+
+    /// Une entrée dont le seul lien n'est pas un `.zim` n'est pas téléchargeable.
+    #[tokio::test]
+    async fn an_entry_without_a_zim_link_is_dropped() {
+        let xml = r#"<feed><entry><title>A</title>
+            <link rel="http://opds-spec.org/acquisition/open-access" href="https://x.org/a.pdf"/>
+            </entry><entry><title>B</title>
+            <link rel="http://opds-spec.org/image/thumbnail" href="https://x.org/b.png"/>
+            </entry></feed>"#;
+        assert!(parse(xml).await.unwrap().is_empty());
+    }
+
+    /// Le premier titre d'un flux est celui du flux, pas d'une entrée ; les
+    /// entités (`&amp;`, `&#233;`) sont décodées ; un autre préfixe de langue passe.
+    #[tokio::test]
+    async fn feed_title_entities_and_other_prefixes() {
+        let xml = r#"<?xml version="1.0"?>
+            <feed xmlns="http://www.w3.org/2005/Atom" xmlns:dcterms="http://purl.org/dc/terms/">
+              <title>Catalogue</title>
+              <updated>2026-12-01</updated>
+              <entry>
+                <title>Q&amp;A &#233;t&#xE9;</title>
+                <updated>2026-11-30</updated>
+                <id>urn:uuid:1</id>
+                <dcterms:language>fra</dcterms:language>
+                <link rel="http://opds-spec.org/acquisition/open-access" href="https://x.org/q.zim" length="12"/>
+              </entry>
+            </feed>"#;
+        let items = parse(xml).await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Q&A été");
+        assert_eq!(items[0].id, "urn:uuid:1", "le texte d'un autre élément ne s'y glisse pas");
+        assert_eq!(items[0].language, "fra");
+        assert_eq!(items[0].size, Some(12));
+    }
+
+    #[tokio::test]
+    async fn an_empty_or_truncated_feed_does_not_panic() {
+        assert!(parse("").await.unwrap().is_empty());
+        assert!(parse("<feed></feed>").await.unwrap().is_empty());
+        let cut = &SAMPLE[..SAMPLE.len() / 2];
+        // Soit les entrées entières lues avant la coupure, soit une erreur : jamais de panique.
+        if let Ok(items) = parse(cut).await {
+            assert!(items.len() <= 2);
+            assert!(items.iter().all(|i| !i.download_url.is_empty()));
+        }
+    }
+
+    /// Une taille illisible n'invente rien, et `count` borne ce qu'on garde.
+    #[tokio::test]
+    async fn a_bad_length_is_none_and_count_caps_the_result() {
+        let link = |n: u32, len: &str| {
+            format!(
+                r#"<entry><title>T{n}</title><link rel="http://opds-spec.org/acquisition/open-access" href="https://x.org/{n}.zim" length="{len}"/></entry>"#
+            )
+        };
+        let xml = format!("<feed>{}{}{}</feed>", link(1, "abc"), link(2, "5"), link(3, "6"));
+        let items = parse_feed(xml.as_bytes(), 2).await.unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].size, None);
+        assert_eq!(items[1].size, Some(5));
+    }
+
+    #[test]
+    fn search_terms_are_percent_encoded() {
+        assert_eq!(urlencoding_minimal("été & co"), "%C3%A9t%C3%A9+%26+co");
+        assert_eq!(urlencoding_minimal("a-b_c.d~"), "a-b_c.d~");
+    }
+
+    #[test]
+    fn only_zim_links_count() {
+        assert_eq!(zim_url("https://x.org/a.zim").as_deref(), Some("https://x.org/a.zim"));
+        assert_eq!(zim_url("https://x.org/a.zim.meta4").as_deref(), Some("https://x.org/a.zim"));
+        assert_eq!(zim_url("https://x.org/a.html"), None);
     }
 }

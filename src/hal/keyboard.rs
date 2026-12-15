@@ -219,10 +219,7 @@ pub fn spawn_keyboard(state: Arc<KeyState>) -> Vec<JoinHandle<()>> {
     };
     for path in paths {
         let Ok(dev) = Device::open(&path) else { continue };
-        if dev
-            .supported_keys()
-            .map_or(false, |keys| keys.contains(KeyCode::KEY_ENTER))
-        {
+        if dev.supported_keys().is_some_and(|keys| keys.contains(KeyCode::KEY_ENTER)) {
             crate::zlog!("[zk] clavier ouvert : {path} ({})", dev.name().unwrap_or("?"));
             let st = Arc::clone(&state);
             handles.push(std::thread::spawn(move || {
@@ -251,8 +248,7 @@ pub fn spawn_keyboard(state: Arc<KeyState>) -> Vec<JoinHandle<()>> {
 /// Installe le device keypad LVGL (à faire une fois, après `Display::create`).
 pub fn create_keypad(lv: &mut Lvgl, state: Arc<KeyState>) -> anyhow::Result<Indev> {
     let reader = KeypadReader { state };
-    Indev::create(lv, &KEYPAD_CELL, reader, IndevKind::Keypad)
-        .map_err(|e| anyhow::anyhow!("Indev::create: {e:?}"))
+    Indev::create(lv, &KEYPAD_CELL, reader, IndevKind::Keypad).map_err(|e| anyhow::anyhow!("Indev::create: {e:?}"))
 }
 
 #[cfg(test)]

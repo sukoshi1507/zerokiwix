@@ -10,13 +10,13 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use lvgl_rust::sys;
-use zerostack_cardputer3d::demo::fx::{copper, panel};
-use zerostack_cardputer3d::{Camera, Rgb, Surface, mix, v3};
 use zerostack_cardputer3d::demo::bounce::{Cube, Stage};
+use zerostack_cardputer3d::demo::fx::{copper, panel};
 use zerostack_cardputer3d::demo::starfield::Starfield;
 use zerostack_cardputer3d::text::clip;
+use zerostack_cardputer3d::{mix, v3, Camera, Rgb, Surface};
 
-use super::stage::{self, Canvas, Face, H, Tune, Txt, W};
+use super::stage::{self, Canvas, Face, Tune, Txt, H, W};
 use super::theme;
 use crate::i18n;
 use crate::music;
@@ -266,7 +266,8 @@ mod tests {
 
     #[test]
     fn the_cube_follows_the_downloads() {
-        let of = |states: &[State]| cubes(&View { items: states.iter().map(|s| item(*s)).collect(), ..View::default() });
+        let of =
+            |states: &[State]| cubes(&View { items: states.iter().map(|s| item(*s)).collect(), ..View::default() });
         assert!(of(&[State::Running])[0].moving);
         assert!(!of(&[State::Paused])[0].moving);
         assert_eq!(of(&[]).len(), 1);

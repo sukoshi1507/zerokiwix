@@ -41,13 +41,7 @@ impl FbFlush {
         let VarScreeninfo { xres, yres, bits_per_pixel, .. } = fb.var_screen_info;
         let line_length = fb.fix_screen_info.line_length as usize;
         let bpp = (bits_per_pixel as usize).div_ceil(8);
-        let drv = Self {
-            ptr: fb.frame.as_mut_ptr(),
-            width: xres as usize,
-            height: yres as usize,
-            line_length,
-            bpp,
-        };
+        let drv = Self { ptr: fb.frame.as_mut_ptr(), width: xres as usize, height: yres as usize, line_length, bpp };
         Ok((fb, drv))
     }
 
@@ -66,7 +60,7 @@ impl Flush for FbFlush {
         // si LVGL appelle jamais le driver, sans polluer le log).
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if n < 3 || n % 2000 == 0 {
+        if n < 3 || n.is_multiple_of(2000) {
             crate::zlog!(
                 "[zk] flush #{n} area=({},{})-({},{}) stride={stride} len={}",
                 area.x1,
@@ -132,12 +126,7 @@ impl Flush for FbFlush {
 /// Crée et installe la display LVGL sur le framebuffer.
 ///
 /// Retourne la `Display` (à conserver vivante) et ses dimensions réelles.
-pub fn create_display(
-    lv: &mut Lvgl,
-    driver: FbFlush,
-    width: u32,
-    height: u32,
-) -> anyhow::Result<(Display, u32, u32)> {
+pub fn create_display(lv: &mut Lvgl, driver: FbFlush, width: u32, height: u32) -> anyhow::Result<(Display, u32, u32)> {
     let buffers = DrawBuffers::double(&BUF_A, &BUF_B);
     let disp = Display::create(lv, &DISPLAY_CELL, driver, width, height, buffers, RenderMode::Direct)
         .map_err(|e| anyhow::anyhow!("Display::create: {e:?}"))?;

@@ -21,7 +21,9 @@
 //! taille du `.part` (`Range`).
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -31,7 +33,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 
 use super::manager::{Download, Failure, NoSpace, Progress};
-use crate::i18n;
+use super::space::RESERVE;
+use crate::i18n::{self, Step};
 use crate::library::human_size;
 use crate::state::DlInfo;
 
@@ -52,7 +55,7 @@ const SUFFIXES: [&str; 3] = [".part", ".job", ".status"];
 /// Marque un téléchargement arrêté par la fermeture de l'application : il repartira seul.
 const RESUME: &str = ".resume";
 
-fn beside(dest: &Path, suffix: &str) -> PathBuf {
+pub(super) fn beside(dest: &Path, suffix: &str) -> PathBuf {
     let mut name = dest.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
@@ -107,14 +110,14 @@ pub fn running(dest: &Path) -> bool {
 
 /// Prend le verrou (côté travailleur) et y inscrit le PID. `None` : un autre
 /// travailleur s'occupe déjà de ce fichier.
-fn acquire(dest: &Path) -> io::Result<Option<File>> {
-    let mut f = OpenOptions::new().create(true).read(true).write(true).truncate(false).open(beside(dest, ".lock"))?;
+pub(super) fn acquire(dest: &Path) -> io::Result<Option<File>> {
+    let f = OpenOptions::new().create(true).read(true).write(true).truncate(false).open(beside(dest, ".lock"))?;
     // Quelques essais : l'application sonde le verrou un très bref instant.
     for _ in 0..20 {
         if f.try_lock().is_ok() {
-            f.set_len(0)?;
-            write!(f, "{}", std::process::id())?;
-            f.flush()?;
+            // Largeur fixe, d'un seul `write` et sans troncature : un lecteur
+            // voit toujours un nombre entier, jamais un fichier à moitié écrit.
+            f.write_all_at(format!("{:011}\n", std::process::id()).as_bytes(), 0)?;
             return Ok(Some(f));
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -122,33 +125,66 @@ fn acquire(dest: &Path) -> io::Result<Option<File>> {
     Ok(None)
 }
 
-/// Arrête le travailleur de `dest`, s'il y en a un, et attend qu'il parte.
-pub fn stop(dest: &Path) {
-    if !running(dest) {
-        return;
-    }
-    let mut text = String::new();
-    let read = File::open(beside(dest, ".lock")).and_then(|mut f| f.read_to_string(&mut text));
-    let Some(pid) = read.ok().and_then(|_| text.trim().parse::<i32>().ok()).filter(|p| *p > 1) else {
-        return;
-    };
-    // SAFETY : le verrou est tenu, le PID inscrit est donc celui du vivant.
-    unsafe { libc::kill(pid, libc::SIGTERM) };
-    for _ in 0..50 {
-        if !running(dest) {
-            break;
+/// Ce PID est-il bien un travailleur de `dest` (`--worker <dest>`) ? Le PID du
+/// verrou peut être celui d'un travailleur mort depuis, et réattribué.
+fn belongs(pid: i32, dest: &Path) -> bool {
+    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else { return false };
+    let dest = std::path::absolute(dest).unwrap_or_else(|_| dest.to_path_buf());
+    let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
+    args.contains(&&b"--worker"[..]) && args.contains(&dest.as_os_str().as_bytes())
+}
+
+/// Le PID du travailleur qui tient le verrou de `dest`, vérifié. On patiente un
+/// instant : un travailleur qui vient de naître n'a pas encore inscrit le sien.
+fn worker_pid(dest: &Path) -> Option<i32> {
+    for _ in 0..20 {
+        let text = std::fs::read_to_string(beside(dest, ".lock")).unwrap_or_default();
+        if let Some(pid) = text.trim().parse::<i32>().ok().filter(|p| *p > 1) {
+            if belongs(pid, dest) {
+                return Some(pid);
+            }
         }
-        std::thread::sleep(Duration::from_millis(20));
+        if !running(dest) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
+    None
+}
+
+/// Arrête le travailleur de `dest`, s'il y en a un, et attend qu'il parte :
+/// `SIGTERM`, puis `SIGKILL` s'il tarde. Rend `false` si le travailleur tient
+/// encore son verrou (ou n'a pas pu être identifié) : l'appelant ne doit alors
+/// rien effacer.
+pub fn stop(dest: &Path) -> bool {
+    if !running(dest) {
+        return true;
+    }
+    let Some(pid) = worker_pid(dest) else { return false };
+    for signal in [libc::SIGTERM, libc::SIGKILL] {
+        // SAFETY : `belongs` a vérifié que ce PID est le travailleur de `dest`.
+        unsafe { libc::kill(pid, signal) };
+        for _ in 0..50 {
+            if !running(dest) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    !running(dest)
 }
 
 /// Supprime tout ce qui concerne un téléchargement **non terminé**. Un `.zim`
-/// complet n'est jamais touché.
-pub fn discard(dest: &Path) {
-    stop(dest);
-    for suffix in [".part", ".job", ".status", ".lock", RESUME] {
+/// complet n'est jamais touché, et rien n'est effacé sous un travailleur vivant
+/// (rend alors `false`) : il réécrirait son `.status` et la ligne reviendrait.
+pub fn discard(dest: &Path) -> bool {
+    if !stop(dest) {
+        return false;
+    }
+    for suffix in [".part", ".job", ".status", ".lock", RESERVE, RESUME] {
         let _ = std::fs::remove_file(beside(dest, suffix));
     }
+    true
 }
 
 /// Les travailleurs lancés par ce processus même (sans systemd).
@@ -165,8 +201,11 @@ pub fn stop_own_workers() {
 /// Arrête le travailleur de `dest` et note qu'il faudra le relancer.
 fn stop_to_resume(dest: &Path) {
     if running(dest) {
-        let _ = std::fs::write(beside(dest, RESUME), "");
-        stop(dest);
+        let marker = beside(dest, RESUME);
+        let _ = std::fs::write(&marker, "");
+        if !stop(dest) {
+            let _ = std::fs::remove_file(marker);
+        }
     }
 }
 
@@ -246,8 +285,8 @@ fn failure_message(err: &anyhow::Error) -> String {
 
 /// Corps du processus travailleur.
 pub async fn work(dest: &Path) -> Result<()> {
-    let Some(_lock) = acquire(dest).context("verrou")? else { return Ok(()) };
-    let job = read_job(dest).context("fiche de téléchargement absente")?;
+    let Some(_lock) = acquire(dest).context(Step::Lock)? else { return Ok(()) };
+    let job = read_job(dest).context(Step::MissingJob)?;
     let http = reqwest::Client::builder()
         .user_agent(concat!("zerokiwix/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(CONNECT)
@@ -387,7 +426,7 @@ impl Board {
             total = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(total);
             done = total;
         }
-        let percent = if total == 0 { 0 } else { (done.saturating_mul(100) / total).min(100) as u8 };
+        let percent = done.saturating_mul(100).checked_div(total).map_or(0, |p| p.min(100) as u8);
         let info = DlInfo {
             name: name.to_string(),
             percent,
@@ -441,12 +480,22 @@ impl Board {
         // La fin est notée : les fichiers de suivi n'ont plus d'utilité.
         for e in kept.iter().filter(|e| e.info.finished) {
             let dest = self.dest(&e.info.name);
-            for suffix in [".status", ".lock", ".job"] {
+            for suffix in [".status", ".lock", ".job", RESERVE] {
                 let _ = std::fs::remove_file(beside(&dest, suffix));
             }
         }
         self.entries = kept;
         news
+    }
+
+    /// Un téléchargement tourne ou démarre : la liste change d'une seconde à l'autre.
+    pub fn busy(&self) -> bool {
+        self.entries.iter().any(|e| e.starting.is_some() || !(e.info.paused || e.info.finished || e.info.error))
+    }
+
+    /// Sort la liste de `self` (qui reste vide) : pour la confier à un fil bloquant.
+    pub fn take(&mut self) -> Board {
+        Board { dir: self.dir.clone(), entries: std::mem::take(&mut self.entries), spawn: self.spawn }
     }
 
     fn active(&self) -> usize {
@@ -505,23 +554,29 @@ impl Board {
         Ok(Ok(()))
     }
 
-    /// Met en pause la ligne `i` si elle tourne.
-    pub fn pause(&mut self, i: usize) {
-        let Some(name) = self.get(i).map(|d| d.name.clone()) else { return };
-        stop(&self.dest(&name));
-        if let Some(e) = self.entries.get_mut(i) {
-            e.starting = None;
+    /// Met en pause la ligne `i` si elle tourne. `false` : le travailleur ne
+    /// s'est pas arrêté, la ligne reste en cours.
+    pub fn pause(&mut self, i: usize) -> bool {
+        let Some(name) = self.get(i).map(|d| d.name.clone()) else { return true };
+        let stopped = stop(&self.dest(&name));
+        if stopped {
+            if let Some(e) = self.entries.get_mut(i) {
+                e.starting = None;
+            }
         }
         self.refresh();
+        stopped
     }
 
-    /// Retire la ligne `i` ; un téléchargement non terminé est effacé.
-    pub fn remove(&mut self, name: &str) {
-        let Some(i) = self.entries.iter().position(|e| e.info.name == name) else { return };
-        if !self.entries[i].info.finished {
-            discard(&self.dest(name));
+    /// Retire la ligne `name` ; un téléchargement non terminé est effacé.
+    /// `false` : son travailleur tourne encore, rien n'est effacé ni retiré.
+    pub fn remove(&mut self, name: &str) -> bool {
+        let Some(i) = self.entries.iter().position(|e| e.info.name == name) else { return true };
+        if !self.entries[i].info.finished && !discard(&self.dest(name)) {
+            return false;
         }
         self.entries.remove(i);
+        true
     }
 }
 
@@ -615,9 +670,9 @@ mod tests {
         let again = b.refresh();
         assert!(!again.finished && again.failures.is_empty());
         assert!(b.infos()[0].finished && b.infos()[1].error);
-        b.remove("a.zim");
+        assert!(b.remove("a.zim"));
         assert!(dir.join("a.zim").exists(), "un .zim complet n'est jamais effacé");
-        b.remove("b.zim");
+        assert!(b.remove("b.zim"));
         assert!(!dir.join("b.zim.job").exists() && b.infos().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -660,7 +715,10 @@ mod tests {
                     .unwrap_or(0);
                 ranges.push(from);
                 let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
-                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", served.len() - from);
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    served.len() - from
+                );
                 s.write_all(head.as_bytes()).await.unwrap();
                 let to = if turn == 0 { served.len() / 2 } else { served.len() };
                 s.write_all(&served[from..to]).await.unwrap();
@@ -688,6 +746,87 @@ mod tests {
             std::fs::write(dir.join(format!("p{i}.zim.part")), b"1").unwrap();
         }
         assert_eq!(b.start("x.zim", &job()).unwrap(), Err(Refusal::ListFull));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Le PID d'un verrou n'est jamais cru sur parole : ici c'est celui de ce
+    /// test, qui n'est le travailleur de personne. Rien n'est tué, rien effacé,
+    /// et la ligne reste.
+    #[test]
+    fn a_lock_whose_pid_is_not_a_worker_is_left_alone() {
+        let dir = temp("foreign");
+        let dest = dir.join("a.zim");
+        let _held = acquire(&dest).unwrap().unwrap();
+        std::fs::write(dir.join("a.zim.part"), b"123").unwrap();
+        assert!(!belongs(std::process::id() as i32, &dest));
+        assert!(!stop(&dest));
+        assert!(!discard(&dest));
+        assert!(dir.join("a.zim.part").exists());
+        let mut b = Board::new(&dir, no_spawn);
+        b.refresh();
+        assert!(!b.remove("a.zim"), "le travailleur tourne : on n'efface pas sous lui");
+        assert_eq!(b.infos().len(), 1);
+        assert!(dir.join("a.zim.part").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Un vrai processus qui porte `--worker <destination>` : `stop` le tue, attend
+    /// son verrou, et `discard` n'efface qu'ensuite.
+    #[test]
+    fn stop_ends_the_worker_named_by_the_lock_and_discard_follows() {
+        let dir = temp("kill");
+        let dest = std::path::absolute(dir.join("a.zim")).unwrap();
+        std::fs::write(dir.join("a.zim.part"), b"123").unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", "while :; do sleep 1; done", "--worker"])
+            .arg(&dest)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        // Même si une assertion échoue plus bas, le faux travailleur ne survit pas au test.
+        struct Reaper(i32);
+        impl Drop for Reaper {
+            fn drop(&mut self) {
+                // SAFETY : le PID est celui d'un enfant de ce test.
+                unsafe { libc::kill(self.0, libc::SIGKILL) };
+            }
+        }
+        let _reaper = Reaper(pid);
+        // Le nom du processus n'apparaît dans /proc qu'une fois l'exec fini.
+        let started = Instant::now();
+        while !belongs(pid, &dest) && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(belongs(pid, &dest));
+        assert!(!belongs(pid, &dir.join("other.zim")));
+        let held = acquire(&dest).unwrap().unwrap();
+        held.write_all_at(format!("{pid:011}\n").as_bytes(), 0).unwrap();
+        assert_eq!(worker_pid(&dest), Some(pid));
+        // Le verrou tombe avec le travailleur, comme pour un vrai processus.
+        let waiter = std::thread::spawn(move || {
+            let _ = child.wait();
+            drop(held);
+        });
+        assert!(stop(&dest));
+        waiter.join().unwrap();
+        assert!(!running(&dest));
+        assert!(discard(&dest));
+        assert!(!dir.join("a.zim.part").exists() && !dir.join("a.zim.lock").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Le PID est écrit d'un bloc : aucun instant où le fichier est vide.
+    #[test]
+    fn the_pid_is_written_whole_over_the_previous_one() {
+        let dir = temp("pid");
+        let dest = dir.join("a.zim");
+        std::fs::write(dir.join("a.zim.lock"), "99999999999\n").unwrap();
+        let _held = acquire(&dest).unwrap().unwrap();
+        let text = std::fs::read_to_string(dir.join("a.zim.lock")).unwrap();
+        assert_eq!(text.trim().parse::<u32>().unwrap(), std::process::id());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

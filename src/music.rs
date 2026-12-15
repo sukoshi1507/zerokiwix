@@ -8,7 +8,7 @@
 
 use std::sync::OnceLock;
 
-use zerostack_cardputer3d::synth::{RATE, add_with_echo, finish, freq, hit, kick, pulse, triangle_bass};
+use zerostack_cardputer3d::synth::{add_with_echo, finish, freq, hit, kick, pulse, triangle_bass, RATE};
 
 pub const BPM: f32 = 126.0;
 pub const BARS: usize = 16;
@@ -22,8 +22,22 @@ const H: i8 = -1;
 
 /// Fondamentale (note MIDI) et tierce de chaque mesure.
 const CHORDS: [(i8, i8); BARS] = [
-    (45, 3), (41, 4), (48, 4), (43, 4), (45, 3), (41, 4), (43, 4), (40, 4),
-    (41, 4), (43, 4), (40, 3), (45, 3), (41, 4), (43, 4), (48, 4), (40, 4),
+    (45, 3),
+    (41, 4),
+    (48, 4),
+    (43, 4),
+    (45, 3),
+    (41, 4),
+    (43, 4),
+    (40, 4),
+    (41, 4),
+    (43, 4),
+    (40, 3),
+    (45, 3),
+    (41, 4),
+    (43, 4),
+    (48, 4),
+    (40, 4),
 ];
 
 /// La mélodie, en croches (8 par mesure).

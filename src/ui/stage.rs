@@ -7,12 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 
 use lvgl_rust::sys;
-use zerostack_cardputer3d::Surface;
 use zerostack_cardputer3d::chiptune::{self, Track};
-use zerostack_cardputer3d::Rgb;
 use zerostack_cardputer3d::player::Player;
 use zerostack_cardputer3d::rgb565::Rgb565;
 use zerostack_cardputer3d::synth::RATE;
+use zerostack_cardputer3d::Rgb;
+use zerostack_cardputer3d::Surface;
 
 use super::{font, theme};
 use crate::music;
@@ -212,6 +212,7 @@ pub fn ready(tune: Tune) -> bool {
     READY[i].load(Ordering::Acquire)
 }
 
+#[cfg(feature = "demo")]
 pub fn freeze(t: f32) {
     if let Ok(mut f) = FROZEN.lock() {
         *f = Some(t);

@@ -1,24 +1,21 @@
 //! Point d'entrée : initialisation matérielle + boucle LVGL.
 
 mod app;
-#[allow(dead_code)]
 mod catalog;
 mod compat;
-mod music;
+#[cfg(feature = "demo")]
 mod demo;
-mod gh0st;
-#[allow(dead_code)]
 mod download;
+#[rustfmt::skip] // la même copie que les autres applications : on ne la reformate pas
+mod gh0st;
 mod hal;
 mod i18n;
-#[allow(dead_code)]
 mod library;
-#[allow(dead_code)]
+mod music;
 mod server;
 mod settings;
 mod state;
 mod sudo;
-#[allow(dead_code)]
 mod system;
 mod ui;
 
@@ -26,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use lvgl_rust::{LvglAccess, init, tick_inc};
+use lvgl_rust::{init, tick_inc, LvglAccess};
 
 /// Verrou LVGL (toutes les appels LVGL passent par ce token).
 static LVGL_LOCK: Mutex<()> = Mutex::new(());
@@ -49,9 +46,7 @@ unsafe impl LvglAccess for Guard {}
 
 fn main() -> Result<()> {
     // Runtime tokio mono-thread (RAM minimale).
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
     rt.block_on(async { run().await })
 }
@@ -70,6 +65,8 @@ async fn run() -> Result<()> {
 
     // 0. Mode démo (§10.9) : rendu hors matériel, aucun accès au
     //    framebuffer ni au clavier — les captures se font en local.
+    //    Absent du binaire livré : `cargo build --features demo`.
+    #[cfg(feature = "demo")]
     if let Some(args) = demo::parse()? {
         return demo::run(args);
     }
@@ -95,9 +92,7 @@ async fn run() -> Result<()> {
     let key_state = Arc::new(hal::KeyState::default());
     crate::zlog!("[zk] phase: keypad");
     let mut keypad = hal::keyboard::create_keypad(&mut session, Arc::clone(&key_state))?;
-    keypad
-        .set_group(&mut session, Some(group))
-        .map_err(|e| anyhow::anyhow!("lvgl: {e:?}"))?;
+    keypad.set_group(&mut session, Some(group)).map_err(|e| anyhow::anyhow!("lvgl: {e:?}"))?;
     crate::zlog!("[zk] phase: evdev");
     let _evdev_threads = hal::spawn_keyboard(Arc::clone(&key_state));
 
@@ -202,10 +197,10 @@ async fn run() -> Result<()> {
         let quiet = last_key.elapsed() > Duration::from_secs(3) && !ui::animating() && sim_keys.is_empty();
         let ms = if quiet { 80 } else { next.clamp(1, 30) }; // a pause is answered within 100 ms
         iter += 1;
-        if iter <= 5 || iter % 2000 == 0 {
+        if iter <= 5 || iter.is_multiple_of(2000) {
             crate::zlog!("[zk] boucle it={iter} next={next}");
         }
-        if iter % 100 == 0 {
+        if iter.is_multiple_of(100) {
             ui::diag_nav(&session);
         }
         tokio::select! {

@@ -74,7 +74,7 @@ peut être joint à la release GitHub.
 
 ## Publier (par le propriétaire)
 
-Version publiée en dernier : la **1.0.3**. Une fois la vidéo prête, ces commandes
+Version à publier : la **1.1.0** (revue de code complète). Une fois la vidéo prête, ces commandes
 (procédure reprise des applications sœurs) :
 
 ```sh
@@ -89,7 +89,7 @@ gh repo sync sukoshi1507/packages
 GIT_CONFIG_COUNT=1 \
 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf \
 GIT_CONFIG_VALUE_0=git@github.com: \
-~/AppBuilder/czdev publish --deb dist/Zerokiwix_1.0.3_rev1_arm64.deb
+~/AppBuilder/czdev publish --deb dist/Zerokiwix_1.1.0_rev1_arm64.deb
 ```
 
 Puis poster la vidéo dans la PR ouverte sur `CardputerZero/packages`. Les

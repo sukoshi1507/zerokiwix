@@ -1,0 +1,3 @@
+# Le style du dépôt : lignes de 120 colonnes (écrites à la main avant l'outil).
+max_width = 120
+use_small_heuristics = "Max"

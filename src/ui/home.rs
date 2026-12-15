@@ -38,12 +38,7 @@ fn target(i: usize, key: u32, count: usize) -> Option<usize> {
 pub unsafe fn watch_keys(tile: *mut sys::lv_obj_t, i: usize) {
     // SAFETY : objet vivant (contrat) ; la donnée est un simple entier.
     unsafe {
-        sys::lv_obj_add_event_cb(
-            tile,
-            Some(on_key),
-            sys::lv_event_code_t_LV_EVENT_KEY,
-            i as *mut std::ffi::c_void,
-        );
+        sys::lv_obj_add_event_cb(tile, Some(on_key), sys::lv_event_code_t_LV_EVENT_KEY, i as *mut std::ffi::c_void);
     }
 }
 

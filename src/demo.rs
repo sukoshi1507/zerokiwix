@@ -13,16 +13,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use anyhow::{Context, Result, anyhow, bail};
-use lvgl_rust::{
-    Display, DisplayCell, DrawBuf, DrawBuffers, Flush, FlushRequest, RenderMode, init, tick_inc,
-};
+use anyhow::{anyhow, bail, Context, Result};
+use lvgl_rust::{init, tick_inc, Display, DisplayCell, DrawBuf, DrawBuffers, Flush, FlushRequest, RenderMode};
 
 use crate::catalog::opds::CatalogItem;
 use crate::hal::display::{MAX_H, MAX_W};
 use crate::library::ZimEntry;
 use crate::state::{self, UiMsg};
-use crate::{Guard, LVGL_LOCK, ui};
+use crate::{ui, Guard, LVGL_LOCK};
 
 /// Dimensions de l'écran de la carte (identiques au framebuffer).
 const W: usize = 320;
@@ -101,9 +99,7 @@ impl Scene {
             Scene::Catalog => crate::i18n::S_CATALOG as u32,
             Scene::Downloads => crate::i18n::S_DOWNLOADS as u32,
             Scene::Server => crate::i18n::S_SERVER as u32,
-            Scene::System | Scene::Confirm | Scene::Password => {
-                crate::i18n::S_SYSTEM as u32
-            }
+            Scene::System | Scene::Confirm | Scene::Password => crate::i18n::S_SYSTEM as u32,
         }
     }
 }
@@ -139,28 +135,12 @@ pub fn parse() -> Result<Option<Args>> {
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--sudo" => {
-                // §10.5 : seul un chemin dont le nom est `sudo` est retenu.
-                let v = it.next().ok_or_else(|| anyhow!("--sudo attend un chemin"))?;
-                crate::sudo::set_elevation(&v);
-            }
-            "--demo" => {
-                scene = Some(
-                    it.next()
-                        .ok_or_else(|| anyhow!("--demo attend une scène"))?,
-                )
-            }
-            "--png" => {
-                png = Some(PathBuf::from(
-                    it.next().ok_or_else(|| anyhow!("--png attend un fichier"))?,
-                ))
-            }
+            "--demo" => scene = Some(it.next().ok_or_else(|| anyhow!("--demo attend une scène"))?),
+            "--png" => png = Some(PathBuf::from(it.next().ok_or_else(|| anyhow!("--png attend un fichier"))?)),
             "--lang" => {
                 let v = it.next().ok_or_else(|| anyhow!("--lang attend fr|en|ja|zh"))?;
                 lang = match v.as_str() {
-                    s if crate::i18n::Lang::parse(s).is_some() => {
-                        crate::i18n::Lang::parse(s).map_or(0, |l| l as u8)
-                    }
+                    s if crate::i18n::Lang::parse(s).is_some() => crate::i18n::Lang::parse(s).map_or(0, |l| l as u8),
                     _ => bail!("langue inconnue : {v} (fr|en)"),
                 };
             }
@@ -228,8 +208,7 @@ impl Flush for MemFlush {
             if src_off + src_row_bytes > pixels.len() || dst_off + src_row_bytes > buf.len() {
                 break;
             }
-            buf[dst_off..dst_off + src_row_bytes]
-                .copy_from_slice(&pixels[src_off..src_off + src_row_bytes]);
+            buf[dst_off..dst_off + src_row_bytes].copy_from_slice(&pixels[src_off..src_off + src_row_bytes]);
         }
     }
 }
@@ -239,12 +218,7 @@ impl Flush for MemFlush {
 // ---------------------------------------------------------------------------
 
 fn zim(name: &str, size: u64, selected: bool) -> ZimEntry {
-    ZimEntry {
-        path: PathBuf::from(format!("/srv/zim/{name}.zim")),
-        name: name.into(),
-        size,
-        selected,
-    }
+    ZimEntry { path: PathBuf::from(format!("/srv/zim/{name}.zim")), name: name.into(), size, selected }
 }
 
 /// Remplit les statiques d'état avec des données réalistes (aucun réseau).
@@ -319,11 +293,7 @@ fn seed(lang: u8) {
     }
 
     if let Ok(mut wifi) = state::WIFI_NETS.lock() {
-        *wifi = vec![
-            ("ZeroStack-5G".into(), 88),
-            ("Livebox-4C2A".into(), 54),
-            ("Kiwix-Hotspot".into(), 31),
-        ];
+        *wifi = vec![("ZeroStack-5G".into(), 88), ("Livebox-4C2A".into(), 54), ("Kiwix-Hotspot".into(), 31)];
     }
 
     // Messages de démo : état des slots de téléchargement + journal.
@@ -362,7 +332,7 @@ fn seed(lang: u8) {
             retrying: false,
         },
     ]));
-    state::push_msg(UiMsg::Log(format!("{wikipedia} — 42 %")));
+    state::log_dl(format!("{wikipedia} — 42 %"));
 }
 
 // ---------------------------------------------------------------------------
@@ -383,16 +353,8 @@ pub fn run(args: Args) -> Result<()> {
 
     let _group = ui::init_group(&mut session)?;
     let buffers = DrawBuffers::double(&BUF_A, &BUF_B);
-    let _disp = Display::create(
-        &mut session,
-        &DEMO_CELL,
-        MemFlush,
-        W as u32,
-        H as u32,
-        buffers,
-        RenderMode::Direct,
-    )
-    .map_err(|e| anyhow!("Display::create: {e:?}"))?;
+    let _disp = Display::create(&mut session, &DEMO_CELL, MemFlush, W as u32, H as u32, buffers, RenderMode::Direct)
+        .map_err(|e| anyhow!("Display::create: {e:?}"))?;
 
     // 3. Données de démonstration **avant** la construction : la langue
     //    doit être posée quand les widgets écrivent leurs textes fixes.
@@ -402,10 +364,7 @@ pub fn run(args: Args) -> Result<()> {
     ui::build(&mut session)?;
 
     // 4. Boucle LVGL : on laisse la scène se peindre, puis on capture.
-    let overlay = matches!(
-        args.scene,
-        Scene::Help | Scene::Confirm | Scene::Password
-    );
+    let overlay = matches!(args.scene, Scene::Help | Scene::Confirm | Scene::Password);
     let mut iter: u32 = 0;
     loop {
         ui::refresh(&mut session);
@@ -433,19 +392,9 @@ pub fn run(args: Args) -> Result<()> {
 
     // 5. Capture du tampon → PNG.
     ui::diag_system(&session);
-    let frame = FRAME
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .ok_or_else(|| anyhow!("tampon de capture absent"))?;
-    write_png(&args.png, W, H, &frame)
-        .with_context(|| format!("écriture de {}", args.png.display()))?;
-    println!(
-        "capture {} : scène {:?}, {} itérations",
-        args.png.display(),
-        args.scene,
-        args.frames
-    );
+    let frame = FRAME.lock().ok().and_then(|g| g.clone()).ok_or_else(|| anyhow!("tampon de capture absent"))?;
+    write_png(&args.png, W, H, &frame).with_context(|| format!("écriture de {}", args.png.display()))?;
+    println!("capture {} : scène {:?}, {} itérations", args.png.display(), args.scene, args.frames);
     Ok(())
 }
 

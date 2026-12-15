@@ -8,20 +8,20 @@
 //! 32 mesures à 150 bpm, la durée exacte du morceau, puis ça boucle :
 //! les touches, le titre, le mode d'emploi, les touches encore, le salut.
 
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use lvgl_rust::{Lvgl, sys};
+use lvgl_rust::{sys, Lvgl};
 use zerostack_cardputer3d::chiptune;
-use zerostack_cardputer3d::demo::Timeline;
 use zerostack_cardputer3d::demo::fx::{background, copper, fade, panel, wave_glyphs};
 use zerostack_cardputer3d::demo::scope::scope;
 use zerostack_cardputer3d::demo::tesseract::tesseract;
 use zerostack_cardputer3d::demo::tunnel::Tunnel;
+use zerostack_cardputer3d::demo::Timeline;
 use zerostack_cardputer3d::Surface;
 
-use super::stage::{self, Canvas, Face, H, Tune, Txt, W, shadowed};
+use super::stage::{self, shadowed, Canvas, Face, Tune, Txt, H, W};
 use super::theme;
 use crate::i18n;
 
@@ -225,7 +225,7 @@ pub fn tick(_lv: &mut Lvgl) -> bool {
     // Coût d'une image (`ZK_DEBUG`).
     static FRAMES: AtomicU32 = AtomicU32::new(0);
     let n = FRAMES.fetch_add(1, Ordering::Relaxed);
-    if n % 50 == 0 {
+    if n.is_multiple_of(50) {
         crate::zlog!(
             "[zk] démo : image {n} à t={t:.1} s, dessin {} ms, son {}",
             start.elapsed().as_millis(),
@@ -237,8 +237,8 @@ pub fn tick(_lv: &mut Lvgl) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::stage::Align;
+    use super::*;
     use zerostack_cardputer3d::Pixels;
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "zerokiwix"
-version = "1.0.3"
+version = "1.1.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Lanceur et gestionnaire Kiwix pour Cardputer Zero / Raspberry Pi CM0 (sans X11/Wayland)"
@@ -10,6 +10,8 @@ license = "MIT"
 default = ["color_depth_16"]
 color_depth_16 = ["lvgl-rust/color_depth_16"]
 color_depth_32 = ["lvgl-rust/color_depth_32"]
+# Mode `--demo <scène> --png` (captures sans matériel, tools/screenshots.sh) : hors du binaire livré.
+demo = []
 
 [dependencies]
 # Async runtime (mono-thread par défaut pour économiser la RAM)
@@ -34,8 +36,9 @@ lvgl-rust = { version = "0.3.2", default-features = false, features = ["use-stri
 anyhow = "1"
 # `statvfs` (espace libre) ; déjà présent dans l'arbre via tokio
 libc = "0.2"
-# Effets de démo et chiptune de la famille ZeroStack (écran d'aide)
-zerostack-cardputer3d = { git = "https://github.com/sukoshi1507/zerostack-cardputer3d", tag = "v0.3.0" }
+# Effets de démo et chiptune de la famille ZeroStack (écran d'aide). Épinglée par
+# commit (v0.3.0) : un tag peut être déplacé, un commit non.
+zerostack-cardputer3d = { git = "https://github.com/sukoshi1507/zerostack-cardputer3d", rev = "fc0c72d3a9fea25af8796290022ae689b77675ac" }
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
@@ -50,5 +53,7 @@ strip = true
 [profile.dev]
 opt-level = 1
 
+# Un workspace d'un seul membre : il empêche Cargo de rattacher cette crate au
+# workspace d'un dossier parent (les applications ZeroStack vivent côte à côte).
 [workspace]
 members = ["."]

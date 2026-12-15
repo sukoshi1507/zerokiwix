@@ -247,11 +247,19 @@ pub fn dl_retry(percent: u8) -> String {
 }
 
 pub fn err_network() -> &'static str {
-    t(["Réseau coupé : Entrée pour reprendre", "Network lost: Enter to resume", "通信切断：Enter で再開", "网络中断：按 Enter 继续"])
+    t([
+        "Réseau coupé : Entrée pour reprendre",
+        "Network lost: Enter to resume",
+        "通信切断：Enter で再開",
+        "网络中断：按 Enter 继续",
+    ])
 }
 
 pub fn err_http(code: u16) -> String {
-    format!("{} {code}", t(["Erreur du serveur : HTTP", "Server error: HTTP", "サーバーエラー：HTTP", "服务器错误：HTTP"]))
+    format!(
+        "{} {code}",
+        t(["Erreur du serveur : HTTP", "Server error: HTTP", "サーバーエラー：HTTP", "服务器错误：HTTP"])
+    )
 }
 
 pub fn dl_paused_size(size: &str) -> String {
@@ -352,7 +360,11 @@ pub fn count_files(n: usize) -> String {
 
 /// État bref ON/OFF (valeur à droite d'une ligne).
 pub fn onoff(on: bool) -> &'static str {
-    if on { "ON" } else { "OFF" }
+    if on {
+        "ON"
+    } else {
+        "OFF"
+    }
 }
 
 /// Téléchargements en cours (information de la barre de titre).
@@ -420,7 +432,12 @@ pub fn confirm_title() -> &'static str {
 }
 
 pub fn confirm_body() -> &'static str {
-    t(["Les téléchargements en cours seront interrompus.", "Running downloads will be interrupted.", "実行中のダウンロードは中断されます。", "正在进行的下载将被中断。"])
+    t([
+        "Les téléchargements en cours seront interrompus.",
+        "Running downloads will be interrupted.",
+        "実行中のダウンロードは中断されます。",
+        "正在进行的下载将被中断。",
+    ])
 }
 
 pub fn confirm_yes() -> &'static str {
@@ -454,7 +471,12 @@ pub fn pw_refused() -> &'static str {
 }
 
 pub fn pw_sandbox() -> &'static str {
-    t(["sudo bloqué : désactivez Isolation (Réglages > Apps).", "sudo blocked: turn Isolation off (Settings > Apps).", "sudo 不可：設定 > Apps で Isolation をオフ", "sudo 被拦截：请在 设置 > Apps 关闭 Isolation"])
+    t([
+        "sudo bloqué : désactivez Isolation (Réglages > Apps).",
+        "sudo blocked: turn Isolation off (Settings > Apps).",
+        "sudo 不可：設定 > Apps で Isolation をオフ",
+        "sudo 被拦截：请在 设置 > Apps 关闭 Isolation",
+    ])
 }
 
 /// Échec `sudo` : le détail de la commande vient du backend.
@@ -482,7 +504,12 @@ pub fn no_zim_selected() -> &'static str {
 }
 
 pub fn server_crashed() -> &'static str {
-    t(["Serveur : kiwix-serve a planté (5 tentatives)", "Server: kiwix-serve crashed (5 attempts)", "サーバー：kiwix-serve が異常終了（5 回）", "服务器：kiwix-serve 崩溃（5 次）"])
+    t([
+        "Serveur : kiwix-serve a planté (5 tentatives)",
+        "Server: kiwix-serve crashed (5 attempts)",
+        "サーバー：kiwix-serve が異常終了（5 回）",
+        "服务器：kiwix-serve 崩溃（5 次）",
+    ])
 }
 
 pub fn cmd_failed() -> &'static str {
@@ -490,7 +517,12 @@ pub fn cmd_failed() -> &'static str {
 }
 
 pub fn sudo_forbidden() -> &'static str {
-    t(["cet utilisateur ne peut pas utiliser sudo", "this user may not use sudo", "このユーザーは sudo を使えません", "该用户无法使用 sudo"])
+    t([
+        "cet utilisateur ne peut pas utiliser sudo",
+        "this user may not use sudo",
+        "このユーザーは sudo を使えません",
+        "该用户无法使用 sudo",
+    ])
 }
 
 pub fn sudo_missing() -> &'static str {
@@ -595,6 +627,76 @@ pub fn err_wifi(e: &str) -> String {
     }
 }
 
+/// L'étape d'un téléchargement ou d'un lancement qui a échoué : le contexte
+/// d'une erreur, traduit au moment de l'afficher (`anyhow` accepte tout `Display`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Request,
+    Rename,
+    Open,
+    Create,
+    Interrupted,
+    WriteSd,
+    Lock,
+    MissingJob,
+    Launch,
+}
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Step::Request => t(["requête HTTP", "HTTP request", "HTTP リクエスト", "HTTP 请求"]),
+            Step::Rename => t(["renommage", "rename", "名前の変更", "重命名"]),
+            Step::Open => t(["ouverture du fichier", "opening the file", "ファイルを開く", "打开文件"]),
+            Step::Create => t(["création du fichier", "creating the file", "ファイルの作成", "创建文件"]),
+            Step::Interrupted => t(["flux interrompu", "stream interrupted", "通信が中断されました", "数据流中断"]),
+            Step::WriteSd => t(["écriture SD", "SD write", "SD への書き込み", "写入 SD 卡"]),
+            Step::Lock => t(["verrou", "lock", "ロック", "锁定"]),
+            Step::MissingJob => t([
+                "fiche de téléchargement absente",
+                "download sheet missing",
+                "ダウンロード情報がありません",
+                "缺少下载信息",
+            ]),
+            Step::Launch => t(["lancement", "launch", "起動", "启动"]),
+        })
+    }
+}
+
+/// Un programme ou un fichier est introuvable.
+pub fn not_found(what: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("{what} : introuvable"),
+        Lang::En => format!("{what}: not found"),
+        Lang::Ja => format!("{what}：見つかりません"),
+        Lang::Zh => format!("{what}：未找到"),
+    }
+}
+
+pub fn empty_command() -> &'static str {
+    t(["commande vide", "empty command", "コマンドが空です", "命令为空"])
+}
+
+/// Le travailleur d'un téléchargement ne s'est pas arrêté : rien n'a été effacé.
+pub fn cannot_stop(name: &str) -> String {
+    match lang() {
+        Lang::Fr => format!("Impossible d'arrêter {name}"),
+        Lang::En => format!("Could not stop {name}"),
+        Lang::Ja => format!("停止できません：{name}"),
+        Lang::Zh => format!("无法停止：{name}"),
+    }
+}
+
+/// Le dernier fichier a été décoché pendant que le serveur tournait.
+pub fn server_stopped_empty() -> &'static str {
+    t([
+        "Aucun ZIM coché : serveur arrêté",
+        "No ZIM checked: server stopped",
+        "ZIM が選択されていないためサーバーを停止しました",
+        "未勾选 ZIM：服务器已停止",
+    ])
+}
+
 // --- Démo d'aide ------------------------------------------------------------
 
 pub fn intro_tagline() -> &'static str {
@@ -629,7 +731,12 @@ pub fn intro_scroller() -> &'static str {
 }
 
 pub fn intro_hint() -> &'static str {
-    t(["Z/C scène   M son   Échap retour", "Z/C scene   M sound   Esc back", "Z/C シーン   M 音   Esc 戻る", "Z/C 场景   M 声音   Esc 返回"])
+    t([
+        "Z/C scène   M son   Échap retour",
+        "Z/C scene   M sound   Esc back",
+        "Z/C シーン   M 音   Esc 戻る",
+        "Z/C 场景   M 声音   Esc 返回",
+    ])
 }
 
 #[cfg(test)]
@@ -719,6 +826,21 @@ pub(crate) mod tests {
             assert!(!hotspot_on("ZeroKiwix").is_empty());
             assert!(!server_url("10.42.0.1", 8080).is_empty());
             assert_eq!(server_url("", 8080), "—");
+            for step in [
+                Step::Request,
+                Step::Rename,
+                Step::Open,
+                Step::Create,
+                Step::Interrupted,
+                Step::WriteSd,
+                Step::Lock,
+                Step::MissingJob,
+                Step::Launch,
+            ] {
+                assert!(!step.to_string().is_empty(), "{step:?} vide en {l:?}");
+            }
+            assert!(!not_found("x").is_empty() && !cannot_stop("x").is_empty());
+            assert!(!empty_command().is_empty() && !server_stopped_empty().is_empty());
         }
         LANG.store(0, Ordering::Relaxed);
     }
@@ -764,10 +886,7 @@ pub(crate) mod tests {
         for i in 0..SCREEN_COUNT {
             for l in Lang::ALL {
                 set(l);
-                assert!(
-                    screen_title(i).chars().count() <= 15,
-                    "titre {i} trop long en {l:?}"
-                );
+                assert!(screen_title(i).chars().count() <= 15, "titre {i} trop long en {l:?}");
             }
         }
         LANG.store(0, Ordering::Relaxed);
@@ -780,13 +899,9 @@ pub(crate) mod tests {
     fn pills_match_spec() {
         let _lock = lang_lock();
         LANG.store(0, Ordering::Relaxed);
-        let fr: Vec<String> = (0..PILL_COUNT)
-            .map(|i| format!("{} {}", pill_key(i), pill_label(i)))
-            .collect();
+        let fr: Vec<String> = (0..PILL_COUNT).map(|i| format!("{} {}", pill_key(i), pill_label(i))).collect();
         LANG.store(1, Ordering::Relaxed);
-        let en: Vec<String> = (0..PILL_COUNT)
-            .map(|i| format!("{} {}", pill_key(i), pill_label(i)))
-            .collect();
+        let en: Vec<String> = (0..PILL_COUNT).map(|i| format!("{} {}", pill_key(i), pill_label(i))).collect();
         LANG.store(0, Ordering::Relaxed);
         assert_eq!(fr, ["F/X déplacer", "Entrée choisir", "H aide", "Échap retour"]);
         assert_eq!(en, ["F/X move", "Enter select", "H help", "Esc back"]);

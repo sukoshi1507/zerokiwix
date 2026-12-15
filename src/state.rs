@@ -11,8 +11,8 @@
 //! Règle absolue : aucun appel LVGL ici ni dans `app.rs` — seul `ui::refresh`
 //! (sous le token de la session LVGL) touche aux widgets.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8};
+use std::sync::Mutex;
 
 use crate::catalog::opds::CatalogItem;
 use crate::library::ZimEntry;
@@ -51,31 +51,33 @@ pub enum Cmd {
     Hotspot,
 }
 
+/// Où un message du backend s'affiche : chaque écran a son propre journal, pour
+/// qu'une erreur Wi-Fi n'apparaisse pas sur les téléchargements, ni l'inverse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Downloads,
+    Server,
+    System,
+}
+
 /// Message émis par le backend vers l'UI.
 ///
-/// Ces messages servent de **réveil** : `ui::refresh` ne repeint que si au
-/// moins un message était en file. Les données elles-mêmes sont lues dans
-/// les statiques de [`state`] (source unique), d'où les champs inutilisés
-/// ici — ils documentent ce qui a changé.
-#[allow(dead_code)]
+/// `ui::refresh` ne repeint que si au moins un message était en file. Les
+/// données elles-mêmes (bibliothèque, catalogue, Wi-Fi, adresse, mémoire,
+/// serveur) sont lues dans les statiques de [`state`] : [`UiMsg::Changed`]
+/// dit seulement « relisez-les », sans rien recopier.
 #[derive(Debug)]
 pub enum UiMsg {
-    /// Mémoire disponible, en Ko.
-    Mem(u64),
-    Server { running: bool, ip: String },
-    /// Rebuild complet de la liste de la bibliothèque.
-    Library(Vec<ZimEntry>),
-    /// Nouvelle page de résultats.
-    Catalog { items: Vec<CatalogItem>, page: usize },
-    Lang(u8),
-    Log(String),
-    Wifi(Vec<(String, u8)>),
+    /// Un statique a changé : repeindre.
+    Changed,
+    /// La liste des téléchargements a été relue.
+    Downloads(Vec<DlInfo>),
+    /// Un message pour le journal d'un écran.
+    Log(Channel, String),
     /// Le backend attend un mot de passe root (§10.5) : la surcouche de
     /// saisie s'ouvre. La chaîne est le message d'erreur à afficher
     /// (vide = aucune erreur).
     NeedPassword(String),
-    /// La liste des téléchargements a été relue.
-    Downloads(Vec<DlInfo>),
 }
 
 /// Une ligne de la liste des téléchargements.
@@ -161,6 +163,31 @@ pub fn push_msg(msg: UiMsg) {
     if let Ok(mut q) = MSGQ.lock() {
         q.push(msg);
     }
+}
+
+/// Un statique vient de changer. Un seul réveil suffit, quel que soit le
+/// nombre de changements avant le prochain passage de l'UI.
+pub fn changed() {
+    if let Ok(mut q) = MSGQ.lock() {
+        if !q.iter().any(|m| matches!(m, UiMsg::Changed)) {
+            q.push(UiMsg::Changed);
+        }
+    }
+}
+
+/// Journal de l'écran Téléchargements.
+pub fn log_dl(text: impl Into<String>) {
+    push_msg(UiMsg::Log(Channel::Downloads, text.into()));
+}
+
+/// Journal de l'écran Serveur.
+pub fn log_server(text: impl Into<String>) {
+    push_msg(UiMsg::Log(Channel::Server, text.into()));
+}
+
+/// Journal de l'écran Système.
+pub fn log_sys(text: impl Into<String>) {
+    push_msg(UiMsg::Log(Channel::System, text.into()));
 }
 
 /// Récupère les messages en attente (appelé par `ui::refresh`).
