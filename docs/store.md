@@ -1,8 +1,9 @@
 # Publication sur le CardputerZero AppStore
 
-**1.0.3 soumise le 2026-12-03**, à la place des 1.0.1 et 1.0.2 (PR 1257 et 1271,
-fermées). Vidéo jointe à la release GitHub `v1.0.3` ; en attente de la fusion par
-un mainteneur. `czdev publish` n'est lancé que sur décision du
+**1.1.0 soumise le 2026-12-15** (PR CardputerZero/packages n°1639), vidéo jointe à la release
+GitHub `v1.1.0`. Les mises à jour d'un paquet déjà publié sont fusionnées
+automatiquement si la validation passe ; les versions précédentes disparaissent
+du store au déploiement. `czdev publish` n'est lancé que sur décision du
 propriétaire.
 
 ## Ce qui est prêt
